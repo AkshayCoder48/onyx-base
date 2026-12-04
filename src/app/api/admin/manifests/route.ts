@@ -7,7 +7,8 @@ import {
   migrateV3ToV4,
   getAccountIndex,
 } from '@/lib/data-store'
-import { isV6Entry, SYSTEM_ACCOUNT_ID } from '@/lib/telegram'
+import { isV6Entry, isV7Entry, SYSTEM_ACCOUNT_ID } from '@/lib/telegram'
+import { v7ChatStats } from '@/lib/v7/chat'
 
 export const runtime = 'nodejs'
 
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
   const v4 = isV4ModeActive()
   const idx = await getAccountIndex().catch(() => null)
   const v6Accounts = (entries ?? []).filter((e) => isV6Entry(e)).length
+  const v7Accounts = (entries ?? []).filter((e) => isV7Entry(e)).length
   // Build a per-user view that joins the account index entry with the user
   // record (for name/email display).
   const users = adminListAllUsers()
@@ -40,16 +42,24 @@ export async function GET(req: NextRequest) {
   const accounts = (entries ?? []).map((e) => {
     const u = userByUserId.get(e.userId)
     const v6 = isV6Entry(e)
+    const v7 = isV7Entry(e)
     return {
       userId: e.userId,
       isSystem: e.userId === SYSTEM_ACCOUNT_ID,
       name: u?.name ?? (e.userId === SYSTEM_ACCOUNT_ID ? 'System (admin keys)' : null),
       email: u?.email ?? null,
-      format: v6 ? 6 : 4,
+      format: v7 ? 7 : v6 ? 6 : 4,
       messageId: e.messageId,
       bytes: e.bytes,
       recordCount: e.recordCount,
       updatedAt: e.updatedAt,
+      // V7 'Ignis' detail (LSM segments + sync-doc ops).
+      ...(v7
+        ? {
+            lsmSegments: (e as { lsm?: { segments?: number } }).lsm?.segments ?? 0,
+            walOps: (e as { lsm?: { walOps?: number } }).lsm?.walOps ?? 0,
+          }
+        : {}),
       // V6 Ultima detail (absent on legacy V4 entries).
       ...(v6
         ? {
@@ -64,8 +74,10 @@ export async function GET(req: NextRequest) {
   return ok({
     v4Mode: v4,
     v6Mode: v6Accounts > 0,
+    v7Mode: v7Accounts > 0,
     indexVersion: idx?.version ?? null,
-    storageMode: v6Accounts > 0 ? 'v6-ultima-chat' : v4 ? 'v4-per-account' : 'v3-full-state',
+    storageMode: v7Accounts > 0 ? 'v7-ignis-lsm' : v6Accounts > 0 ? 'v6-ultima-chat' : v4 ? 'v4-per-account' : 'v3-full-state',
+    lsm: v7ChatStats(),
     totalAccounts: accounts.length,
     totalBytes: accounts.reduce((s, a) => s + a.bytes, 0),
     accounts,

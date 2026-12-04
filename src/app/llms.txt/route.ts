@@ -465,10 +465,11 @@ the client (zero server AI work) + a deterministic command grammar fallback,
 with the whole app exposed as tools (records, collections, keys, tokens,
 files, email, navigation). Every mutation is confirmation-gated by the UI.
 
-V6 Ultima is also the **Telegram chat architecture** (see §10): an
-immutable sharded base + per-write deltas, so \`/v1\` writes stay ~0.5s
-durable and 100,000-key collections restore in about a second — at ANY
-account size.
+V7 'Ignis' is also the **Telegram chat architecture** (see §10): a
+Log-Structured Merge Tree (IgnisDB architecture) whose RAM is byte-budgeted
+at 64–128MB no matter the dataset size while Telegram provides unlimited
+storage, so \`/v1\` writes stay ~0.5s durable and 100,000-key collections
+import in ~17s and cold-restore in about a second — at ANY account size.
 
 ---
 
@@ -902,41 +903,53 @@ curl -X POST https://onyx.example.com/api/admin/promote \\
 
 ---
 
-## 10 · Storage model — V6 Ultima chat architecture
+## 10 · Storage model — V7 'Ignis' LSM-Tree chat architecture
 
-- **In-memory store** (with a coalesced JSON file cache) — fast local
-  index, instant reads, single-node.
-- **Telegram — V6 Ultima chat format** (durable layer):
-  - **Immutable chunked base** — each account's records are sharded
-    across gzipped Telegram documents (~20k records / ~20MB raw per
-    chunk). A 100,000-key collection is ~5 chunks, restorable in about
-    a second via PARALLEL downloads.
-  - **Per-write delta** — durable writes upload ONE small document (the
-    account "core" + record ops since the last compaction) and edit the
-    pinned index pointer. A SET on a 100k-key collection costs the same
-    ~4 small Bot API calls as on an empty account: ~0.5s, measured.
-  - **Pinned account index** (V6) — maps \`userId → {base chunks, delta}\`.
-    When the serialized index would pass Telegram's 4096-char pin cap,
-    it flips to ref mode: a constant-size pointer pin + a gzipped index
-    document (readers resolve both transparently). Legacy V4 single-
-    manifest entries migrate to V6 transparently on their next write.
-  - **Background compaction** — when a delta grows past its budget, the
-    base is re-sharded off the request path and the delta resets.
-- **Durability contract** — \`/v1\` mutations await the merged delta pin
-  before responding (\`durable: true\`); the pending-op log keeps every
-  unconfirmed write until a verified durable tip proves it subsumed, and
-  tombstones make deletes stick across instances.
+- **LSM-Tree engine (IgnisDB architecture port — github.com/buraksocial/IgnisDB)** —
+  records live in per-account Log-Structured Merge Tree engines: a byte-budgeted
+  MemTable (SkipList, ~2MB) + hot LRU cache (~16MB) + parsed-segment LRU (~32MB).
+  RAM stays fixed at 64–128MB per instance regardless of dataset size while
+  Telegram provides the unlimited "disk".
+- **Telegram — V7 Ignis format** (durable layer):
+  - **Immutable LSM segments** — sorted SSTable documents in the IgnisDB
+    binary format (data blocks + sparse index + bloom filter + footer),
+    written by SEALS (MemTable flush) and full-merge background COMPACTION.
+    Never rewritten in place; superseded docs are deleted after a verified pin.
+  - **Sync doc (the Telegram WAL)** — ONE small mutable-by-replacement document
+    per account: the "core" (user, API keys, logs, files, share tokens,
+    collection names) + the unsealed ops + the segment refs + per-collection
+    counters. A durable SET uploads only this doc + edits the pinned index:
+    ~4 small Bot API calls, ~0.5s at any account size, measured.
+  - **Pinned account index (V7)** — maps \`userId → {sync doc, segments, walOps}\`.
+    Ref mode (constant-size pointer pin + gzipped index document) past
+    Telegram's 4096-char cap, exactly as in V6. Legacy V4 and V6 entries
+    migrate to V7 transparently on their next write (durable state is
+    converged, seeded into LSM segments, verified — never clobbered).
+  - **Read path (IgnisDB)** — hot LRU cache → MemTable → immutable MemTables →
+    segments newest-first with [firstKey,lastKey] range pruning straight from
+    the sync doc (no download), then bloom filter → sparse index → block scan.
+    Point reads lazily download ONLY the one segment whose key range matches.
+  - **Write path** — put → local binary WAL (dev crash recovery) → MemTable →
+    cache. Durability = the sync-doc pin. When the MemTable crosses its
+    ceiling (~2000 ops / 2MB) the sync SEALS it into a fresh segment (a
+    bounded small upload); segment count ≥ 4 triggers background compaction
+    on BOTH serverless rails (detached task + after() keepAlive).
+- **Durability contract** — \`/v1\` mutations await the sync-doc pin before
+  responding (\`durable: true\`); the MemTable keeps every unconfirmed op
+  (the durability-invariant superset) until a verified pin folds it into a
+  segment, and collection-level range drops make deletes stick across
+  instances without per-key tombstone floods.
 - **Realtime** — Socket.io on port 3003 pushes \`record:changed\` events;
   no polling.
 
 ### Tech stack layers
 
 \`\`\`
-Telegram (durable storage)
+Telegram (unlimited durable storage — LSM segments + sync doc)
    ↓
 Next.js API routes (logic)
    ↓
-In-memory store + JSON cache (fast index)
+LSM-Tree engines per account — bounded-RAM tiers (cache / MemTable / segments)
    ↓
 React + shadcn/ui (dashboard)
 \`\`\`

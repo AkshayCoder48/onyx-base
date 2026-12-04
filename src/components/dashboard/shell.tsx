@@ -85,7 +85,7 @@ export function DashboardShell() {
               <div className="min-w-0">
                 <h1 className="page-title font-display text-lg font-semibold leading-none truncate flex items-center gap-2.5">
                   <span className="truncate">{VIEW_TITLES[view] ?? 'Overview'}</span>
-                  <span className="ultima-badge shrink-0" title="V6 Ultima — instant-access architecture">V6 ULTIMA</span>
+                  <span className="ultima-badge shrink-0" title="V7 Ignis — LSM-Tree storage engine (IgnisDB architecture, bounded RAM, unlimited Telegram-backed storage)">V7 IGNIS</span>
                 </h1>
                 <p className="text-[11px] text-muted-foreground mt-1 truncate hidden sm:block">
                   {view === 'overview'

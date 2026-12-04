@@ -824,11 +824,21 @@ export async function sendAndPinFullState(
 /** Marker for the V4 pinned account index. */
 const ACCOUNT_INDEX_MARKER = 'CLOUDKV_ACCOUNT_INDEX_V4'
 
+/** Accept every account-index wire version (V4 legacy, V6 Ultima, V7 Ignis). */
+function isIndexVersion(v: unknown): boolean {
+  return v === 4 || v === 6 || v === 7
+}
+
 /** Marker for the V6 Ultima pinned account index (inline mode). */
 const ACCOUNT_INDEX_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_V6'
 
 /** Caption marker for the full index DOCUMENT in ref mode. */
 const ACCOUNT_INDEX_DOC_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_DOC_V6'
+
+/** Caption marker for V7 'Ignis' LSM segment documents (binary SSTables). */
+export const V7_SEGMENT_MARKER = 'CLOUDKV_V7_IGNIS_SEGMENT'
+/** Caption marker for the V7 'Ignis' sync document (core + ops + segment refs). */
+export const V7_SYNC_DOC_MARKER = 'CLOUDKV_V7_IGNIS_SYNCDOC'
 
 /**
  * Inline budget for the pinned index text. Telegram text messages cap hard
@@ -926,8 +936,7 @@ export interface AccountEntryV6 {
   delta: V6DeltaRef | null
 }
 
-/** Any index entry shape (V4 legacy or V6 Ultima). */
-export type AccountEntry = AccountIndexEntry | AccountEntryV6
+
 
 /** Runtime guard for the V6 entry shape. */
 export function isV6Entry(e: unknown): e is AccountEntryV6 {
@@ -940,11 +949,57 @@ export function isV6Entry(e: unknown): e is AccountEntryV6 {
   )
 }
 
-/** Shape of the pinned account index (V4 and V6 Ultima wire-compatible). */
+// ─── V7 'Ignis': LSM-Tree (IgnisDB architecture) over Telegram segments ─────
+//
+// V6 Ultima kept every record in the instance's RAM (an in-memory store
+// hydrated from the chunked base + delta). V7 'Ignis' ports the IgnisDB
+// LSM-Tree (github.com/buraksocial/IgnisDB): the account's records live in
+// immutable sorted SSTable segment documents; a small per-write sync doc
+// carries the core + the unsealed ops (the Telegram WAL) + the segment refs;
+// every RAM tier (hot LRU cache, parsed-segment cache, MemTable) is
+// byte-budgeted — memory stays fixed at 64–128MB regardless of dataset size
+// while Telegram provides the unlimited "disk".
+
+/** V7 'Ignis' index entry for one account. */
+export interface AccountEntryV7 {
+  userId: string
+  format: 7
+  /** Highest Telegram message_id among this account's docs (sync doc or segments). */
+  messageId: number
+  /** The sync doc's file_id (legacy-compatible pointer field). */
+  fileId: string
+  /** Total account bytes (segments + sync doc). */
+  bytes: number
+  recordCount: number
+  updatedAt: string
+  /** LSM shape (compact — full segment refs live in the sync doc). */
+  lsm: {
+    /** Segment count (admin display + compaction trigger). */
+    segments: number
+    /** Unsealed ops in the sync doc. */
+    walOps: number
+  }
+}
+
+/** Any index entry shape (V4 legacy, V6 Ultima, V7 Ignis). */
+export type AccountEntry = AccountIndexEntry | AccountEntryV6 | AccountEntryV7
+
+/** Runtime guard for the V7 entry shape. */
+export function isV7Entry(e: unknown): e is AccountEntryV7 {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { format?: unknown }).format === 7 &&
+    typeof (e as { messageId?: unknown }).messageId === 'number' &&
+    typeof (e as { fileId?: unknown }).fileId === 'string'
+  )
+}
+
+/** Shape of the pinned account index (V4, V6 Ultima and V7 Ignis wire-compatible). */
 export interface AccountIndex {
   cloudkv: true
   kind: 'account-index'
-  version: 4 | 6
+  version: 4 | 6 | 7
   exportedAt: string
   /**
    * V6 ref mode only: when the inline JSON would pass the 4096-char pin
@@ -1014,7 +1069,7 @@ export async function fetchAccountIndex(
     const text = pinned.text ?? null
     if (!text) return null
 
-    // V6 Ultima pin (inline or ref mode).
+    // V6 Ultima / V7 Ignis pin (inline or ref mode).
     if (text.startsWith(ACCOUNT_INDEX_MARKER_V6)) {
       const json = text.slice(ACCOUNT_INDEX_MARKER_V6.length).trim()
       let parsed = JSON.parse(json) as AccountIndex
@@ -1023,15 +1078,15 @@ export async function fetchAccountIndex(
         if (!docText) return null
         parsed = JSON.parse(docText) as AccountIndex
       }
-      if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || (parsed.version !== 6 && parsed.version !== 4)) return null
+      if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || !isIndexVersion(parsed.version)) return null
       return parsed
     }
 
-    // V4 pin (legacy).
+    // V4 pin (legacy — may carry a V7 body from the V6/V7-era marker choice).
     if (!text.startsWith(ACCOUNT_INDEX_MARKER)) return null
     const json = text.slice(ACCOUNT_INDEX_MARKER.length).trim()
     const parsed = JSON.parse(json) as AccountIndex
-    if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || parsed.version !== 4) return null
+    if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || !isIndexVersion(parsed.version)) return null
     return parsed
   } catch (err) {
     console.error('[telegram] fetchAccountIndex error:', err)
@@ -1167,7 +1222,7 @@ export async function pinAccountIndex(
       text = `${ACCOUNT_INDEX_MARKER_V6}\n${JSON.stringify(pointer)}`
     } else {
       // INLINE MODE (small indexes stay a single cheap text pin).
-      const marker = index.version === 6 ? ACCOUNT_INDEX_MARKER_V6 : ACCOUNT_INDEX_MARKER
+      const marker = index.version >= 6 ? ACCOUNT_INDEX_MARKER_V6 : ACCOUNT_INDEX_MARKER
       const inline: AccountIndex = { ...index, mode: 'inline' }
       delete (inline as Partial<AccountIndex>).indexFileId
       delete (inline as Partial<AccountIndex>).indexMessageId
@@ -1313,6 +1368,71 @@ export async function sendGzippedJsonDocument(
   const result = await sendDocumentWithRetry(apiBase, buildForm)
   if (!result || !result.document) return null
   return { messageId: result.message_id, fileId: result.document.file_id, bytes }
+}
+
+/**
+ * V7 'Ignis' transport: upload an arbitrary BINARY payload (raw SSTable
+ * segment bytes) as a GZIPPED Telegram document. Same contract as
+ * sendGzippedJsonDocument but byte-level — the LSM segment format is the
+ * IgnisDB SSTable layout, not JSON.
+ */
+export async function sendGzippedDocument(
+  raw: Buffer,
+  fileName: string,
+  caption: string,
+  chatIdOverride?: string,
+  botTokenOverride?: string,
+  botApiBaseUrlOverride?: string,
+): Promise<{ messageId: number; fileId: string; bytes: number } | null> {
+  const chatId = chatIdOverride ?? ENV_CHAT_ID
+  if (!isTelegramConfigured(chatId, botTokenOverride)) return null
+  const apiBase = resolveApiBase(botTokenOverride, botApiBaseUrlOverride)
+  let bytes = 0
+  const buildForm = () => {
+    const payload = gzipSync(raw)
+    bytes = payload.length
+    // Copy into a plain Uint8Array: Node's Buffer type is not a valid
+    // BlobPart under lib.dom's stricter ArrayBufferView typing.
+    const blob = new Blob([new Uint8Array(payload)], { type: 'application/gzip' })
+    const form = new FormData()
+    form.append('chat_id', chatId)
+    form.append('document', blob, fileName)
+    form.append('caption', caption.slice(0, 1024))
+    form.append('disable_notification', 'true')
+    return form
+  }
+  const result = await sendDocumentWithRetry(apiBase, buildForm)
+  if (!result || !result.document) return null
+  return { messageId: result.message_id, fileId: result.document.file_id, bytes }
+}
+
+/**
+ * V7 'Ignis' transport: download + gunzip a document to its raw BYTES (the
+ * binary sibling of downloadJsonDocument — gzip detected by magic bytes).
+ */
+export async function downloadDocumentBytes(
+  fileId: string,
+  botTokenOverride?: string,
+  botApiBaseUrlOverride?: string,
+): Promise<Buffer | null> {
+  try {
+    const dl = await getFileDownloadUrl(fileId, botTokenOverride, botApiBaseUrlOverride)
+    if (!dl) {
+      console.error('[telegram] downloadDocumentBytes: getFile failed for', fileId)
+      return null
+    }
+    const fileRes = await fetchWithTimeout(dl.url)
+    if (!fileRes.ok) {
+      console.error('[telegram] downloadDocumentBytes: download failed', fileRes.status)
+      return null
+    }
+    const buf = Buffer.from(await fileRes.arrayBuffer())
+    const isGzip = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b
+    return isGzip ? gunzipSync(buf) : buf
+  } catch (err) {
+    console.error('[telegram] downloadDocumentBytes error:', err)
+    return null
+  }
 }
 
 /**

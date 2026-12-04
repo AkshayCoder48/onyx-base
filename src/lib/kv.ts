@@ -15,9 +15,9 @@ import {
 import {
   upsertRecord,
   upsertRecordsBulk,
-  findRecord,
+  findRecordAsync,
   deleteRecord,
-  listRecords,
+  listRecordsAsync,
   addLog,
   resolveChatId,
   resolveBotToken,
@@ -177,13 +177,15 @@ export async function setKey(
   }
 }
 
-/** Get a single key (or null). Large-value refs are resolved transparently. */
+/** Get a single key (or null). Large-value refs are resolved transparently.
+ * V7 'Ignis': full read-through — a memory miss lazily downloads the ONE
+ * segment whose key range contains the key (bounded RAM, no full scan). */
 export async function getKey(
   user: AuthenticatedUser,
   key: string,
   collection = 'default',
 ): Promise<RecordView | null> {
-  const rec = findRecord(user.dbUserId, collection, key)
+  const rec = await findRecordAsync(user.dbUserId, collection, key)
   if (!rec) return null
   await logAction(user, 'get', key, `collection=${collection}`, 'api')
   if (rec.valueRef?.fileId) {
@@ -375,6 +377,10 @@ export async function deleteKey(
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
   const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  // V7 'Ignis': ensure the record's segment is loaded (lazy read-through)
+  // BEFORE the synchronous delete lookup — an evicted segment would make the
+  // sync deleteRecord miss and answer a spurious 404.
+  await findRecordAsync(user.dbUserId, collection, key).catch(() => undefined)
   let removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
   if (!removed) {
     const rehydrated = await maybeRehydrateAccount(user.userId)
@@ -395,12 +401,14 @@ export async function deleteKey(
   return { removed: true, durable }
 }
 
-/** List all keys for a collection (or every collection when collection=undefined). */
+/** List all keys for a collection (or every collection when collection=undefined).
+ * V7 'Ignis': ensures cold segments are loaded (bounded parallel downloads)
+ * before the k-way merge. */
 export async function listKeys(
   user: AuthenticatedUser,
   collection?: string,
 ): Promise<RecordView[]> {
-  const records = listRecords(user.dbUserId, collection)
+  const records = await listRecordsAsync(user.dbUserId, collection)
   return records.map(toView)
 }
 

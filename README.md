@@ -44,11 +44,14 @@ and you can walk away with it at any time.
 ## Architecture
 
 Onyx Base is a Next.js application that uses Telegram as its durable storage
-layer (**V6 Ultima chat architecture** — each account's records live in an
-immutable sharded base of gzipped documents plus a tiny per-write delta, so a
-durable `set` is ~0.5s at any account size and a 100,000-key collection
-restores in about a second via parallel downloads) and an in-memory store
-(with a coalesced JSON file cache) as a fast local index. A Socket.io mini-service powers the
+layer (**V7 'Ignis' chat architecture — a Log-Structured Merge Tree ported
+from IgnisDB**: each account's records live in immutable sorted SSTable
+segment documents plus a tiny per-write sync doc (the Telegram WAL), so a
+durable `set` is ~0.5s at any account size, a 100,000-key collection imports
+in ~17s and cold-restores in ~1s via parallel downloads — while RAM stays
+fixed at 64–128MB per instance regardless of dataset size; Telegram is the
+unlimited disk, the LSM engines' byte-budgeted tiers are the only RAM) and a
+coalesced JSON file cache for the small per-account core. A Socket.io mini-service powers the
 real-time dashboard. Clients — browser, CLI, or any HTTP library — talk to a
 single REST surface.
 

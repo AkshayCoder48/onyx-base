@@ -1750,12 +1750,15 @@ interface ManifestAccount {
   isSystem: boolean
   name: string | null
   email: string | null
-  /** 6 = V6 Ultima chunked+delta chat format; 4 = legacy single manifest. */
+  /** 7 = V7 Ignis LSM-Tree; 6 = V6 Ultima chunked+delta; 4 = legacy single manifest. */
   format?: number
   messageId: number
   bytes: number
   recordCount: number
   updatedAt: string
+  /** V7 Ignis detail. */
+  lsmSegments?: number
+  walOps?: number
   /** V6 detail. */
   baseRev?: number | null
   chunkCount?: number
@@ -1767,8 +1770,19 @@ interface ManifestsResponse {
   ok: boolean
   v4Mode: boolean
   v6Mode?: boolean
+  v7Mode?: boolean
   indexVersion?: number | null
   storageMode: string
+  lsm?: {
+    syncs: number
+    seals: number
+    compactions: number
+    migrations: number
+    rehydrates: number
+    syncDocOnlyRehydrates: number
+    hydratedAccounts: number
+    lastError: string | null
+  }
   totalAccounts: number
   totalBytes: number
   accounts: ManifestAccount[]
@@ -1797,6 +1811,7 @@ function StorageTab() {
 
   const v4Mode = data?.v4Mode ?? false
   const v6Mode = data?.v6Mode ?? false
+  const v7Mode = data?.v7Mode ?? false
   const accounts = data?.accounts ?? []
 
   async function migrateToV4() {
@@ -1824,7 +1839,7 @@ function StorageTab() {
     <div>
       <PageHeader
         title="Storage"
-        description="Per-account V4 manifest status. Each developer account has its own pinned Telegram message holding its data."
+        description="Per-account durable Telegram state. V7 'Ignis' accounts hold their records in LSM-Tree segments (IgnisDB architecture — bounded RAM, unlimited storage); legacy accounts migrate on their next write."
         actions={
           <Button variant="outline" size="sm" onClick={() => refetch()} title="Refresh">
             <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
@@ -1843,7 +1858,11 @@ function StorageTab() {
               <div className="space-y-1">
                 <CardTitle className="flex items-center gap-2 text-base">
                   Storage mode
-                  {v6Mode ? (
+                  {v7Mode ? (
+                    <Badge className="bg-primary/15 text-primary border-primary/30 hover:bg-primary/15 font-mono text-[10px] uppercase tracking-wider">
+                      V7 Ignis LSM
+                    </Badge>
+                  ) : v6Mode ? (
                     <Badge className="bg-primary/15 text-primary border-primary/30 hover:bg-primary/15 font-mono text-[10px] uppercase tracking-wider">
                       V6 Ultima Chat
                     </Badge>
@@ -1960,6 +1979,15 @@ function StorageTab() {
                               <span className="text-sm font-medium text-foreground/90 truncate">
                                 {a.isSystem ? 'System' : a.name ?? 'Unnamed'}
                               </span>
+                              {a.format === 7 && (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-primary/10 text-primary border-primary/30 font-mono text-[10px] uppercase"
+                                  title={`LSM: ${a.lsmSegments ?? 0} segment(s) · ${a.walOps ?? 0} unsealed WAL op(s) — IgnisDB architecture, bounded RAM, unlimited Telegram-backed storage`}
+                                >
+                                  V7
+                                </Badge>
+                              )}
                               {a.format === 6 && (
                                 <Badge
                                   variant="outline"

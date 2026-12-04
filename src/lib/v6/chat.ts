@@ -952,3 +952,16 @@ async function postVerifyCheck(userId: string, expectedRev: number): Promise<boo
 export function v6CompactionInFlight(userId: string): boolean {
   return compactionInFlight.has(userId)
 }
+
+/** Drop every pending V6 op for an account (used by the V7 migration — the
+ * account's ops move into the LSM engine and the V6 map must not leak). */
+export function clearV6PendingOps(userId: string): void {
+  pendingOps.delete(userId)
+}
+
+/** Durable-state fetch for an account's V6 entry (exported for the V7
+ * migration path: V6 base + delta must be converged before seeding the LSM
+ * base — never clobber durable data on migration). */
+export function fetchV6StateForMigration(entry: AccountEntryV6): Promise<V6State | null> {
+  return fetchV6State(entry)
+}

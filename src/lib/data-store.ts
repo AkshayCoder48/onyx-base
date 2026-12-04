@@ -42,9 +42,15 @@ import {
   notePacingThrottle,
   throttleYieldMs,
   isV6Entry,
+  isV7Entry,
   SYSTEM_ACCOUNT_ID,
+  sendGzippedDocument,
+  downloadDocumentBytes,
+  deleteTelegramMessage,
+  V7_SEGMENT_MARKER,
   type AccountIndex,
   type AccountIndexEntry,
+  type AccountEntryV7,
   type AccountManifest,
 } from '@/lib/telegram'
 import { hashPassword, verifyPassword } from '@/lib/password'
@@ -55,6 +61,13 @@ import {
   syncV6Account,
   rehydrateV6Account,
 } from '@/lib/v6/chat'
+import {
+  registerV7StoreAdapter,
+  syncIgnisAccount,
+  rehydrateIgnisAccount,
+  v7ChatStats,
+} from '@/lib/v7/chat'
+import { LsmEngine, type LsmSegmentIo } from '@/lib/lsm/engine'
 import {
   msOf,
   maxIso,
@@ -1736,6 +1749,152 @@ registerV6StoreAdapter({
   },
 })
 
+// ─── V7 'Ignis' (IgnisDB LSM-Tree) engine registry + store adapter ───────────
+//
+// The engine registry is globalThis-cached (survives dev HMR reloads). Each
+// engine owns ONE account's records with byte-budgeted tiers (hot LRU cache,
+// parsed-segment LRU, MemTable) — the account's records NEVER materialize
+// into store.records, which is what keeps RAM fixed at 64–128MB regardless
+// of dataset size. The registry itself is LRU-capped so account count can't
+// blow the budget either.
+
+interface V7EngineRegEntry {
+  engine: LsmEngine
+  lastAccess: number
+}
+
+const globalForV7 = globalThis as unknown as { __onyxbaseV7Engines?: Map<string, V7EngineRegEntry> }
+const v7Engines: Map<string, V7EngineRegEntry> = globalForV7.__onyxbaseV7Engines ?? new Map()
+globalForV7.__onyxbaseV7Engines = v7Engines
+
+/** Max concurrent per-account engines (LRU-evicted past this — Vercel hobby
+ * runs ~1 warm instance with a handful of active accounts). */
+const V7_ENGINE_REGISTRY_MAX = 16
+
+/** DATA_DIR-scoped directory for the engines' local WALs (dev crash recovery). */
+const LSM_DIR = path.join(DATA_DIR, 'lsm')
+try {
+  fs.mkdirSync(LSM_DIR, { recursive: true })
+} catch {
+  /* serverless /tmp always exists; dev cwd always writable */
+}
+
+/** The engine for a dbUserId, or null when none exists (pre-migration). */
+function v7EngineForDb(dbUserId: string): LsmEngine | null {
+  const e = v7Engines.get(dbUserId)
+  if (!e) return null
+  e.lastAccess = Date.now()
+  return e.engine
+}
+
+/** Sanitize a dbUserId for filesystem use (local WAL path only). */
+function safeFsId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+}
+
+/** Get-or-create the engine for a PUBLIC userId (usr_xxx / __system__). */
+function obtainV7Engine(userId: string): LsmEngine | null {
+  const db = dbUserIdForAccount(userId)
+  if (!db) return null
+  const existing = v7Engines.get(db)
+  if (existing) {
+    existing.lastAccess = Date.now()
+    return existing.engine
+  }
+  const engine = new LsmEngine({
+    dbUserId: db,
+    publicUserId: userId,
+    walPath: path.join(LSM_DIR, `wal-${safeFsId(db)}.log`),
+  })
+  v7Engines.set(db, { engine, lastAccess: Date.now() })
+  // LRU-evict idle engines past the registry cap (engines are pure caches —
+  // unsealed ops live in the engine MemTable, which survives via the sync
+  // doc's durability superset; rehydrate rebuilds from the pinned tip).
+  if (v7Engines.size > V7_ENGINE_REGISTRY_MAX) {
+    let oldestKey: string | null = null
+    let oldestAt = Infinity
+    for (const [k, v] of v7Engines) {
+      if (v.lastAccess < oldestAt) {
+        oldestAt = v.lastAccess
+        oldestKey = k
+      }
+    }
+    if (oldestKey) {
+      const evicted = v7Engines.get(oldestKey)
+      v7Engines.delete(oldestKey)
+      // Evicting an engine with unsealed ops would LOSE them (they are this
+      // instance's pending writes). Only evict fully-sealed engines; else
+      // keep it (the cap is a soft defense, not a hard wall).
+      if (evicted && evicted.engine.walOpsPending > 0) {
+        v7Engines.set(oldestKey, evicted) // keep — has pending local state
+      } else {
+        evicted?.engine.dispose()
+      }
+    }
+  }
+  return engine
+}
+
+/** Build the Telegram segment IO bound to the account's chat/bot config. */
+function makeSegmentIo(userId: string): LsmSegmentIo | null {
+  const db = dbUserIdForAccount(userId)
+  if (!db) return null
+  const chatId = resolveChatId(db)
+  const botToken = resolveBotToken(db)
+  const botApiBaseUrl = resolveBotApiBaseUrl(db)
+  return {
+    uploadSegment: (raw, hint) =>
+      sendGzippedDocument(
+        raw,
+        `onyxbase-v7-${userId}-seg-${hint}.sst.gz`,
+        `${V7_SEGMENT_MARKER}\nuserId=${userId}`,
+        chatId,
+        botToken,
+        botApiBaseUrl,
+      ),
+    downloadSegment: (fileId) => downloadDocumentBytes(fileId, botToken, botApiBaseUrl),
+    deleteSegment: (messageId) => deleteTelegramMessage(messageId, chatId, botToken, botApiBaseUrl),
+  }
+}
+
+registerV7StoreAdapter({
+  tombstoneTtlMs: TOMBSTONE_TTL_MS,
+  buildCoreManifest(userId) {
+    const m = buildAccountManifest(userId)
+    return m ? { ...m, records: [] } : null
+  },
+  buildFullManifest(userId) {
+    return buildAccountManifest(userId)
+  },
+  restoreCoreManifest(m) {
+    return restoreAccountManifest({ ...m, records: [] })
+  },
+  engineFor(userId) {
+    return obtainV7Engine(userId)
+  },
+  makeSegmentIo(userId) {
+    return makeSegmentIo(userId)
+  },
+  purgeLocalRecords(userId) {
+    const db = dbUserIdForAccount(userId)
+    if (!db) return 0
+    const before = store.records.length
+    store.records = store.records.filter((r) => r.userId !== db)
+    const removed = before - store.records.length
+    if (removed > 0) saveToDisk()
+    return removed
+  },
+  lastDurableRev(userId) {
+    return lastDurableRev.get(userId)
+  },
+  noteDurable(userId, entry) {
+    lastDurableRev.set(userId, entry.messageId)
+  },
+  keepAlive(fn) {
+    keepAliveUntilSyncFlushed(fn)
+  },
+})
+
 /**
  * Restore a single V4 account manifest into the local store — MERGE
  * semantics (the old add-only restore could neither update stale values nor
@@ -1853,6 +2012,20 @@ function restoreAccountManifest(m: AccountManifest): {
   // O(n²) (a 100k-record restore blocked the event loop for a minute+,
   // which starved every in-flight fetch into its 5s timeout and tripped
   // the flood breaker — the true engine of the import death spiral).
+  //
+  // V7 'Ignis': when the account has an engine (post-migration), records
+  // restore INTO THE ENGINE (MemTable upserts — superset semantics), never
+  // into store.records. This only fires on legacy-compat paths; the primary
+  // V7 restore is rehydrateIgnisAccount (segments + ops).
+  {
+    const dbForV7 = dbUserIdForAccount(m.userId)
+    const eng = dbForV7 ? v7EngineForDb(dbForV7) : null
+    if (eng) {
+      recordsRestored = eng.ingestRecords(
+        asArray<RecordEntry>(m.records).filter((r) => r && r.userId && r.collection && r.key),
+      )
+      if (recordsRestored > 0) dirty = true
+    } else {
   const recordPos = new Map<string, number>()
   for (let i = 0; i < store.records.length; i++) {
     const x = store.records[i]
@@ -1905,6 +2078,8 @@ function restoreAccountManifest(m: AccountManifest): {
       (x) => !shadowed(x.userId, 'record', x.collection, x.key, x.updatedAt),
     )
     if (store.records.length !== before) dirty = true
+  }
+    } // end V7 engine-else branch
   }
 
   // Logs: append-only union by id.
@@ -2169,8 +2344,11 @@ export async function syncAccountManifestToTelegram(
   userId: string,
   opts?: { scheduleRepair?: boolean },
 ): Promise<AccountIndexEntry | null> {
-  const entry = await syncV6Account(userId, { scheduleRepair: opts?.scheduleRepair })
-  // The V6 engine returns a V6-shaped entry; callers only need non-null on
+  // V7 'Ignis' is THE write path: every account (V4/V6 legacy or fresh)
+  // migrates to the LSM layout on its first sync — the migration converges
+  // the durable state, seeds the segments, and pins the format-7 entry.
+  const entry = await syncIgnisAccount(userId, { scheduleRepair: opts?.scheduleRepair })
+  // The V7 engine returns a V7-shaped entry; callers only need non-null on
   // success, but the V4-shaped return type is kept for wire compatibility.
   return entry as unknown as AccountIndexEntry | null
 }
@@ -2255,10 +2433,22 @@ export async function rehydrateAccountFromTelegram(userId: string): Promise<{
   const entry = idx.accounts[userId]
   if (!entry) return { attempted: false, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0 }
   try {
+    // V7 'Ignis' entry: LSM segments + sync doc (engine-backed restore —
+    // bounded RAM, parallel segment loads, ops into the MemTable).
+    if (isV7Entry(entry)) {
+      const r = await rehydrateIgnisAccount(userId, entry)
+      if (r.attempted && !r.error && (r.users || r.apiKeys || r.records || r.logs || r.files)) {
+        console.log(
+          `[store] V7 Ignis rehydrated account ${userId}: +${r.users} user, +${r.apiKeys} keys, ${r.records} records in LSM engine, +${r.logs} logs, +${r.files} files`,
+        )
+      }
+      return r
+    }
     // V6 ULTIMA entry: chunked base + delta, fetched in PARALLEL. When this
     // instance already holds the same base rev, the fast path downloads ONLY
     // the small delta doc — a freshness refresh costs KBs even for 100k-key
-    // accounts.
+    // accounts. (Unmigrated accounts land here until their next write, when
+    // the V7 migration folds this state into LSM segments.)
     if (isV6Entry(entry)) {
       const r = await rehydrateV6Account(userId, entry)
       if (r.attempted && !r.error && (r.users || r.apiKeys || r.records || r.logs || r.files)) {
@@ -2551,9 +2741,9 @@ export function scheduleAccountSync(userId: string): void {
         scheduleAccountSync(userId)
         return
       }
-      // Fresh chat (no V3 pin, no index): the V6 sync's migration path
-      // builds + pins the index directly. Subsequent probes then find it.
-      await syncV6Account(userId).catch(() => null)
+      // Fresh chat (no V3 pin, no index): the V7 Ignis sync's migration
+      // path builds + pins the index directly. Subsequent probes then find it.
+      await syncIgnisAccount(userId).catch(() => null)
     })()
     return
   }
@@ -2627,6 +2817,29 @@ export function findRecord(
   collection: string,
   key: string,
 ): RecordEntry | undefined {
+  // V7 'Ignis': the account's records live in the LSM engine's memory tiers
+  // (hot LRU → MemTable → parsed segments), never in store.records.
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) return eng.getSync(collection, key) ?? undefined
+  return store.records.find(
+    (r) => r.userId === dbUserId && r.collection === collection && r.key === key,
+  )
+}
+
+/**
+ * Full read-through lookup (async): on a memory miss the ONE segment whose
+ * key range contains the composite is downloaded + parsed + cached (lazy
+ * loading for accounts larger than the parsed-segment budget). Callers that
+ * can await (API routes) prefer this; the sync findRecord serves callers
+ * that already rehydrated (segments parsed) or tolerate a miss + retry.
+ */
+export async function findRecordAsync(
+  dbUserId: string,
+  collection: string,
+  key: string,
+): Promise<RecordEntry | undefined> {
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) return (await eng.get(collection, key)) ?? undefined
   return store.records.find(
     (r) => r.userId === dbUserId && r.collection === collection && r.key === key,
   )
@@ -2651,6 +2864,35 @@ export function upsertRecordsBulk(
     valueRef?: { fileId: string; messageId: number; bytes: number } | null
   }>,
 ): number {
+  // V7 'Ignis': O(log n) SkipList puts — no store.records involvement, no
+  // position index needed, no V6 pending map (the MemTable IS the pending log).
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    const now = new Date().toISOString()
+    let count = 0
+    for (const item of items) {
+      const existing = eng.getSync(item.collection, item.key)
+      if (existing?.valueRef?.messageId) {
+        void deleteKvMessage(existing.valueRef.messageId)
+      }
+      const record: RecordEntry = {
+        id: existing?.id ?? cuid(),
+        userId: dbUserId,
+        collection: item.collection,
+        key: item.key,
+        value: item.valueRef ? '' : item.value,
+        valueType: item.valueType,
+        telegramMessageId: existing?.telegramMessageId ?? null,
+        valueRef: item.valueRef ?? null,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      }
+      eng.put(record)
+      count++
+    }
+    scheduleAccountSyncForDbUser(dbUserId)
+    return count
+  }
   // Position index for THIS account's records (built once).
   const pos = new Map<string, number>()
   for (let i = 0; i < store.records.length; i++) {
@@ -2723,6 +2965,31 @@ export function upsertRecord(
     nosync?: boolean
   },
 ): { record: RecordEntry; created: boolean } {
+  // V7 'Ignis': MemTable put + hot-cache refresh. Durability rides the next
+  // sync-doc upload (the engine's unsealedOps) exactly like the legacy path.
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    const now = new Date().toISOString()
+    const existing = eng.getSync(opts.collection, opts.key)
+    if (existing?.valueRef?.messageId) {
+      void deleteKvMessage(existing.valueRef.messageId, opts.chatId, opts.botToken, opts.botApiBaseUrl)
+    }
+    const record: RecordEntry = {
+      id: existing?.id ?? cuid(),
+      userId: dbUserId,
+      collection: opts.collection,
+      key: opts.key,
+      value: opts.value,
+      valueType: opts.valueType,
+      telegramMessageId: existing?.telegramMessageId ?? null,
+      valueRef: existing?.valueRef ?? null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    }
+    eng.put(record)
+    if (!opts.nosync) scheduleAccountSyncForDbUser(dbUserId)
+    return { record, created: !existing }
+  }
   const existing = findRecord(dbUserId, opts.collection, opts.key)
   const now = new Date().toISOString()
   const chatId = opts.chatId
@@ -2800,6 +3067,24 @@ export async function offloadLargeRecordValue(
     // (inline values ride the manifest fine). Never burn upload calls into a
     // live throttle — skip and let the value stay inline this round.
     if (throttleYieldMs() > 0) return
+    const eng = v7EngineForDb(dbUserId)
+    if (eng) {
+      // V7: the engine returns record COPIES — re-put the mutated record so
+      // the MemTable + sync-doc ops carry the valueRef.
+      const rec = eng.getSync(collection, key)
+      if (!rec || rec.valueRef?.fileId) return
+      if (Buffer.byteLength(rec.value || '', 'utf-8') <= LARGE_VALUE_THRESHOLD_BYTES) return
+      const sent = await sendLargeValueDocument(rec.value, `${collection}/${key}`, chatId, botToken, botApiBaseUrl)
+      if (!sent) {
+        console.error(`[store] large-value offload failed for ${collection}/${key}`)
+        return
+      }
+      rec.valueRef = { fileId: sent.fileId, messageId: sent.messageId, bytes: sent.bytes }
+      rec.value = ''
+      rec.updatedAt = new Date().toISOString()
+      eng.put(rec)
+      return
+    }
     const rec = findRecord(dbUserId, collection, key)
     if (!rec || rec.valueRef?.fileId) return
     if (Buffer.byteLength(rec.value || '', 'utf-8') <= LARGE_VALUE_THRESHOLD_BYTES) return
@@ -2825,6 +3110,23 @@ export function deleteRecord(
   botToken?: string,
   botApiBaseUrl?: string,
 ): RecordEntry | null {
+  // V7 'Ignis': tombstone into the MemTable (rides the next sync doc as a
+  // del op; cross-instance delete propagation is op-based, so no core
+  // RecordTombstone is needed for engine accounts).
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    const existing = eng.getSync(collection, key)
+    if (!existing) return null
+    eng.tombstone(collection, key)
+    scheduleAccountSyncForDbUser(dbUserId)
+    if (existing.telegramMessageId) {
+      void deleteKvMessage(existing.telegramMessageId, chatId, botToken, botApiBaseUrl)
+    }
+    if (existing.valueRef?.messageId) {
+      void deleteKvMessage(existing.valueRef.messageId, chatId, botToken, botApiBaseUrl)
+    }
+    return existing
+  }
   const idx = store.records.findIndex(
     (r) => r.userId === dbUserId && r.collection === collection && r.key === key,
   )
@@ -2870,6 +3172,15 @@ export function listRecords(
   dbUserId: string,
   collection?: string,
 ): RecordEntry[] {
+  // V7 'Ignis': k-way merge over the engine's tiers (memory + parsed
+  // segments). For full cold-segment coverage use listRecordsAsync.
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    return eng
+      .scanSync(collection)
+      .map((r) => (r.userId === dbUserId ? r : { ...r, userId: dbUserId }))
+      .sort((a, b) => (a.key < b.key ? -1 : 1))
+  }
   return store.records
     .filter(
       (r) =>
@@ -2879,7 +3190,25 @@ export function listRecords(
     .sort((a, b) => (a.key < b.key ? -1 : 1))
 }
 
+/** listRecords with full read-through: ensures every segment is downloaded
+ * + parsed first (lazy cold segments), then merges. Async callers (kv list /
+ * export, dashboard reads) use this. */
+export async function listRecordsAsync(
+  dbUserId: string,
+  collection?: string,
+): Promise<RecordEntry[]> {
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    return (await eng.scan(collection)).sort((a, b) => (a.key < b.key ? -1 : 1))
+  }
+  return listRecords(dbUserId, collection)
+}
+
 export function countRecords(dbUserId: string): number {
+  // V7 'Ignis': O(1) — per-collection counters maintained incrementally by
+  // the engine (the old path was an O(n) filter per call).
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) return eng.recordCount()
   return store.records.filter((r) => r.userId === dbUserId).length
 }
 
@@ -2897,15 +3226,25 @@ export function listCollections(dbUserId: string): {
   createdAt: string
 }[] {
   const byName = new Map<string, { records: number; createdAt: string }>()
-  // 1. Records-derived collections (the source of truth for counts).
-  for (const r of store.records) {
-    if (r.userId !== dbUserId) continue
-    const existing = byName.get(r.collection)
-    if (existing) {
-      existing.records++
-      if (r.createdAt < existing.createdAt) existing.createdAt = r.createdAt
-    } else {
-      byName.set(r.collection, { records: 1, createdAt: r.createdAt })
+  // V7 'Ignis': engine counters + earliest-createdAt map (O(#collections) —
+  // no record scan).
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    const createdView = eng.collectionCreatedView()
+    for (const [name, count] of Object.entries(eng.collectionCountsView())) {
+      byName.set(name, { records: count, createdAt: createdView[name] ?? new Date(0).toISOString() })
+    }
+  } else {
+    // 1. Records-derived collections (the source of truth for counts).
+    for (const r of store.records) {
+      if (r.userId !== dbUserId) continue
+      const existing = byName.get(r.collection)
+      if (existing) {
+        existing.records++
+        if (r.createdAt < existing.createdAt) existing.createdAt = r.createdAt
+      } else {
+        byName.set(r.collection, { records: 1, createdAt: r.createdAt })
+      }
     }
   }
   // 2. Explicitly-created collections (may have 0 records — they must still
@@ -2969,7 +3308,12 @@ function removeCollectionName(dbUserId: string, name: string): void {
 
 export function countCollections(dbUserId: string): number {
   const names = new Set<string>()
-  for (const r of store.records) if (r.userId === dbUserId) names.add(r.collection)
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    for (const name of Object.keys(eng.collectionCountsView())) names.add(name)
+  } else {
+    for (const r of store.records) if (r.userId === dbUserId) names.add(r.collection)
+  }
   for (const c of store.collectionNames) if (c.userId === dbUserId) names.add(c.name)
   return names.size
 }
@@ -2984,6 +3328,28 @@ export function countCollections(dbUserId: string): number {
  * can return the correct 404.
  */
 export function deleteCollection(dbUserId: string, name: string, chatId?: string, botToken?: string, botApiBaseUrl?: string): number | null {
+  // V7 'Ignis': one RANGE DROP in the engine (no per-key tombstone flood —
+  // a 100k-key deleteCollection would otherwise blow the MemTable + sync
+  // doc). The drop rides the sync doc; compaction folds it away.
+  const eng = v7EngineForDb(dbUserId)
+  if (eng) {
+    const existsInEngine = name in eng.collectionCountsView()
+    const existsInNames = store.collectionNames.some(
+      (c) => c.userId === dbUserId && c.name === name,
+    )
+    if (!existsInEngine && !existsInNames) return null
+    const removed = eng.collectionCountsView()[name] ?? 0
+    // Best-effort large-value cleanup for materialized records only.
+    for (const r of eng.scanSync(name)) {
+      if (r.telegramMessageId) void deleteKvMessage(r.telegramMessageId, chatId, botToken, botApiBaseUrl)
+      if (r.valueRef?.messageId) void deleteKvMessage(r.valueRef.messageId, chatId, botToken, botApiBaseUrl)
+    }
+    eng.dropCollection(name)
+    removeCollectionName(dbUserId, name)
+    saveToDisk()
+    scheduleAccountSyncForDbUser(dbUserId)
+    return removed
+  }
   const existsInRecords = store.records.some(
     (r) => r.userId === dbUserId && r.collection === name,
   )
@@ -3066,7 +3432,10 @@ export function countLogs(dbUserId: string): number {
 // ─── Stats ───────────────────────────────────────────────────────────────────
 
 export function getStats(dbUserId: string) {
-  const userRecords = store.records.filter((r) => r.userId === dbUserId)
+  // V7 'Ignis': O(1) engine counters + segment bytes (the legacy path was an
+  // O(n) record filter per call).
+  const eng = v7EngineForDb(dbUserId)
+  const userRecords = eng ? null : store.records.filter((r) => r.userId === dbUserId)
   const userLogs = store.logs.filter((l) => l.userId === dbUserId)
   const userApiKeys = store.apiKeys.filter(
     (k) => k.userId === dbUserId && !k.revoked,
@@ -3085,17 +3454,32 @@ export function getStats(dbUserId: string) {
     activityByAction[l.action] = (activityByAction[l.action] || 0) + 1
   }
 
-  const storageBytes = userRecords.reduce(
+  const fileStats = countFiles(dbUserId)
+
+  if (eng) {
+    const engineStats = eng.stats()
+    return {
+      records: engineStats.recordCount,
+      collections: engineStats.collectionCount,
+      apiKeys: userApiKeys.length,
+      logs: userLogs.length,
+      storageBytes: engineStats.sstableTotalBytes + engineStats.memtableBytes,
+      files: fileStats.count,
+      fileBytes: fileStats.bytes,
+      activityByDay,
+      activityByAction,
+    }
+  }
+
+  const storageBytes = (userRecords ?? []).reduce(
     (sum, r) => sum + r.value.length + r.key.length,
     0,
   )
 
-  const collections = new Set(userRecords.map((r) => r.collection)).size
-
-  const fileStats = countFiles(dbUserId)
+  const collections = new Set((userRecords ?? []).map((r) => r.collection)).size
 
   return {
-    records: userRecords.length,
+    records: (userRecords ?? []).length,
     collections,
     apiKeys: userApiKeys.length,
     logs: userLogs.length,
@@ -3108,7 +3492,8 @@ export function getStats(dbUserId: string) {
 }
 
 export function getAnalytics(dbUserId: string) {
-  const userRecords = store.records.filter((r) => r.userId === dbUserId)
+  const eng = v7EngineForDb(dbUserId)
+  const userRecords = eng ? eng.scanSync() : store.records.filter((r) => r.userId === dbUserId)
 
   // By collection
   const byCollectionMap = new Map<string, number>()
