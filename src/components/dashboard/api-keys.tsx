@@ -1,40 +1,73 @@
 'use client'
 
-import { useState, useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  KeyRound, Plus, Trash2, Copy, Loader2, ShieldAlert, CheckCircle2,
-  Clock, Gauge, Database, Pencil, Crown,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Crown,
+  Database,
+  Eye,
+  EyeOff,
+  Gauge,
+  KeyRound,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  ShieldAlert,
+  Trash2,
 } from 'lucide-react'
 import { useApi, type ApiKeyView } from '@/lib/api'
-import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { PageHeader } from './shell'
-import { maskKey, timeAgo } from './shared'
-import { useIsMobile } from '@/hooks/use-mobile'
-import { toast } from 'sonner'
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { PageHeader } from './shell'
+import { EmptyState, PanelHeader, Td, maskKey, timeAgo } from './shared'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
 
-// ─── Scope metadata ─────────────────────────────────────────────────────────
+/* ═══════════════════════════════════════════════════════════════════════════
+   API KEYS — scoped, rate-limited, expiring Bearer tokens.
 
-const ALL_SCOPES = [
-  'read', 'write', 'delete', 'files', 'collections', 'export',
-] as const
+   Logic ported 1:1 from the v3 key system: list (['api-keys']), create
+   (POST — returns the raw key ONCE, shown in a copy dialog), edit/rename
+   (PATCH with the exact formToBody payload), revoke (DELETE + confirm).
+   Presentation rebuilt in the dark panel-table design language.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+// ─── Scope metadata (exact v3 set) ───────────────────────────────────────────
+
+const ALL_SCOPES = ['read', 'write', 'delete', 'files', 'collections', 'export'] as const
 type ScopeName = (typeof ALL_SCOPES)[number]
 
 const SCOPE_LABELS: Record<ScopeName, string> = {
@@ -55,13 +88,14 @@ const SCOPE_HINTS: Record<ScopeName, string> = {
   export: 'GET /v1/export',
 }
 
-const SCOPE_BADGE_CLASS: Record<ScopeName, string> = {
-  read: 'border-emerald-400/30 text-emerald-600 dark:text-emerald-400',
-  write: 'border-amber-400/30 text-amber-600 dark:text-amber-400',
-  delete: 'border-red-400/30 text-red-600 dark:text-red-400',
-  files: 'border-orange-400/40 text-orange-700 dark:text-orange-300',
-  collections: 'border-pink-400/30 text-pink-600 dark:text-pink-400',
-  export: 'border-orange-400/30 text-orange-600 dark:text-orange-400',
+/** Scope chip colors — 10% bg + 400 text, TypeBadge-style. */
+const SCOPE_CHIP: Record<ScopeName, string> = {
+  read: 'border-sky-400/25 bg-sky-400/10 text-sky-400',
+  write: 'border-amber-400/25 bg-amber-400/10 text-amber-400',
+  delete: 'border-red-400/25 bg-red-400/10 text-red-400',
+  files: 'border-violet-400/25 bg-violet-400/10 text-violet-400',
+  collections: 'border-fuchsia-400/25 bg-fuchsia-400/10 text-fuchsia-400',
+  export: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400',
 }
 
 /**
@@ -81,7 +115,7 @@ function normalizeKey(k: ApiKeyView): ApiKeyView {
   }
 }
 
-// ─── Form state ─────────────────────────────────────────────────────────────
+// ─── Form state (ported verbatim) ────────────────────────────────────────────
 
 interface KeyFormState {
   name: string
@@ -124,14 +158,14 @@ function formFromKey(k: ApiKeyView): KeyFormState {
   }
 }
 
-function formToBody(f: KeyFormState, isUpdate: false): Record<string, unknown>
-function formToBody(f: KeyFormState, isUpdate: true): Record<string, unknown>
 function formToBody(f: KeyFormState, _isUpdate: boolean): Record<string, unknown> {
   const body: Record<string, unknown> = { name: f.name.trim() || 'new-key' }
   body.scopes = f.scopes
   body.expiresAt = f.neverExpires || !f.expiresAt ? null : new Date(f.expiresAt).toISOString()
   body.collectionAllowList = f.collectionAllowList
-    .split(',').map((s) => s.trim()).filter(Boolean)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
   body.rateLimitPerMin = f.rateLimitPerMin ? Number(f.rateLimitPerMin) : null
   body.rateLimitMbPerDay = f.rateLimitMbPerDay ? Number(f.rateLimitMbPerDay) : null
   return body
@@ -147,7 +181,11 @@ function isLimited(k: ApiKeyView): boolean {
   return !!(k.rateLimitPerMin || k.rateLimitMbPerDay)
 }
 
-// ─── Scope checkbox grid ────────────────────────────────────────────────────
+const inputCls =
+  'h-8 border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40'
+const labelCls = 'text-[11px] font-medium uppercase tracking-wider text-zinc-500'
+
+// ─── Scope checkbox grid (dark panels) ───────────────────────────────────────
 
 function ScopeCheckboxes({
   scopes,
@@ -160,22 +198,26 @@ function ScopeCheckboxes({
     onChange(scopes.includes(s) ? scopes.filter((x) => x !== s) : [...scopes, s])
   }
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       {ALL_SCOPES.map((s) => (
         <label
           key={s}
           htmlFor={`scope-${s}`}
-          className="flex items-start gap-2.5 rounded-md border border-border/50 bg-card/30 p-2.5 cursor-pointer hover:bg-card/60 transition-colors"
+          className="flex cursor-pointer items-start gap-2.5 rounded-md border border-zinc-800 bg-[#0c0c0f] p-2.5 transition-colors hover:border-zinc-700"
         >
           <Checkbox
             id={`scope-${s}`}
             checked={scopes.includes(s)}
             onCheckedChange={() => toggle(s)}
             className="mt-0.5"
+            aria-label={SCOPE_LABELS[s]}
           />
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium">{SCOPE_LABELS[s]}</div>
-            <div className="text-[11px] text-muted-foreground/70 font-mono truncate">{SCOPE_HINTS[s]}</div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className={cn('rounded border px-1.5 py-px font-mono text-[9px] uppercase', SCOPE_CHIP[s])}>{s}</span>
+              <span className="text-[13px] text-zinc-200">{SCOPE_LABELS[s]}</span>
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-600">{SCOPE_HINTS[s]}</div>
           </div>
         </label>
       ))}
@@ -196,49 +238,51 @@ function ApiKeyForm({
 }) {
   const update = (patch: Partial<KeyFormState>) => setForm({ ...form, ...patch })
   return (
-    <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+    <div className="max-h-[60vh] space-y-4 overflow-y-auto scroll-slim pr-1">
       {/* Name */}
       <div className="space-y-1.5">
-        <Label htmlFor="ak-name" className="text-xs font-mono uppercase tracking-wider text-muted-foreground">Name</Label>
+        <Label htmlFor="ak-name" className={labelCls}>
+          Name
+        </Label>
         <Input
           id="ak-name"
           value={form.name}
           onChange={(e) => update({ name: e.target.value })}
           placeholder="Production"
-          className="font-mono text-sm"
+          className={inputCls}
           autoFocus={mode === 'create'}
         />
       </div>
 
-      <Separator />
+      <Separator className="bg-zinc-800" />
 
       {/* Scopes */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-mono uppercase tracking-wider text-muted-foreground">Scopes</Label>
+          <Label className={labelCls}>Scopes</Label>
           {form.scopes.length === 0 ? (
-            <Badge variant="outline" className="text-[10px] border-primary/30 text-primary">
-              <Crown className="size-2.5 mr-1" /> Full access
-            </Badge>
+            <span className="inline-flex items-center gap-1 rounded border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] uppercase text-emerald-400">
+              <Crown className="size-2.5" /> Full access
+            </span>
           ) : (
-            <span className="text-[10px] text-muted-foreground/70 font-mono">{form.scopes.length} selected</span>
+            <span className="font-mono text-[10px] text-zinc-600">{form.scopes.length} selected</span>
           )}
         </div>
         <ScopeCheckboxes scopes={form.scopes} onChange={(next) => update({ scopes: next })} />
-        <p className="text-[11px] text-muted-foreground/70">
-          Selecting nothing grants <strong className="text-primary">full access</strong> (backward compatible).
+        <p className="text-[11px] leading-relaxed text-zinc-500">
+          Selecting nothing grants <strong className="text-emerald-400">full access</strong> (backward compatible).
           Pick specific scopes to limit what this key can do.
         </p>
       </div>
 
-      <Separator />
+      <Separator className="bg-zinc-800" />
 
       {/* Expiry */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-mono uppercase tracking-wider text-muted-foreground">Expiry</Label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <span className="text-[11px] text-muted-foreground/70">Never expires</span>
+          <Label className={labelCls}>Expiry</Label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <span className="text-[11px] text-zinc-500">Never expires</span>
             <Switch
               checked={form.neverExpires}
               onCheckedChange={(v) => update({ neverExpires: v })}
@@ -251,16 +295,16 @@ function ApiKeyForm({
             type="datetime-local"
             value={form.expiresAt}
             onChange={(e) => update({ expiresAt: e.target.value })}
-            className="font-mono text-sm"
+            className={cn(inputCls, '[color-scheme:dark]')}
           />
         )}
       </div>
 
-      <Separator />
+      <Separator className="bg-zinc-800" />
 
       {/* Allowlists */}
       <div className="space-y-2">
-        <Label htmlFor="ak-coll" className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+        <Label htmlFor="ak-coll" className={labelCls}>
           Collection allowlist
         </Label>
         <Input
@@ -268,17 +312,17 @@ function ApiKeyForm({
           value={form.collectionAllowList}
           onChange={(e) => update({ collectionAllowList: e.target.value })}
           placeholder="users, logs, sessions  (empty = all)"
-          className="font-mono text-sm"
+          className={inputCls}
         />
-        <p className="text-[11px] text-muted-foreground/70">Comma-separated. Empty = access to all collections.</p>
+        <p className="text-[11px] text-zinc-500">Comma-separated. Empty = access to all collections.</p>
       </div>
 
-      <Separator />
+      <Separator className="bg-zinc-800" />
 
       {/* Rate limits */}
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label htmlFor="ak-rpm" className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="ak-rpm" className={labelCls}>
             Req / min
           </Label>
           <Input
@@ -288,11 +332,11 @@ function ApiKeyForm({
             value={form.rateLimitPerMin}
             onChange={(e) => update({ rateLimitPerMin: e.target.value })}
             placeholder="∞"
-            className="font-mono text-sm"
+            className={inputCls}
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="ak-mb" className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+          <Label htmlFor="ak-mb" className={labelCls}>
             MB / day
           </Label>
           <Input
@@ -302,21 +346,20 @@ function ApiKeyForm({
             value={form.rateLimitMbPerDay}
             onChange={(e) => update({ rateLimitMbPerDay: e.target.value })}
             placeholder="∞"
-            className="font-mono text-sm"
+            className={inputCls}
           />
         </div>
       </div>
-      <p className="text-[11px] text-muted-foreground/70">Leave empty for unlimited. MB/day counts bytes written (UTC reset).</p>
+      <p className="text-[11px] text-zinc-500">Leave empty for unlimited. MB/day counts bytes written (UTC reset).</p>
     </div>
   )
 }
 
-// ─── Main view ──────────────────────────────────────────────────────────────
+// ─── Main view ───────────────────────────────────────────────────────────────
 
 export function ApiKeysView() {
   const api = useApi()
   const qc = useQueryClient()
-  const isMobile = useIsMobile()
 
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm, setCreateForm] = useState<KeyFormState>(EMPTY_FORM)
@@ -330,12 +373,20 @@ export function ApiKeysView() {
 
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyView | null>(null)
   const [revoking, setRevoking] = useState(false)
+  /** Per-row reveal toggle — masked by default; the just-created key gets its
+   *  own one-time dialog anyway. */
+  const [revealedId, setRevealedId] = useState<string | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['api-keys'],
     queryFn: () => api<{ apiKeys: ApiKeyView[] }>('/api/dashboard/api-keys'),
   })
   const keys = useMemo(() => (data?.apiKeys ?? []).map(normalizeKey), [data])
+
+  async function copy(key: string) {
+    await navigator.clipboard.writeText(key)
+    toast.success('API key copied')
+  }
 
   async function create() {
     if (!createForm.name.trim()) return
@@ -349,12 +400,11 @@ export function ApiKeysView() {
       setCreateForm(EMPTY_FORM)
       setCreateOpen(false)
       qc.invalidateQueries({ queryKey: ['api-keys'] })
-      // Honest durability reporting (the "key creation broken" fix). NO
-      // client re-POST on durable:false — key creation is NOT idempotent (a
-      // retry would mint a second key). The server already waited (bounded
-      // 22s gate); the failure backstop re-syncs automatically. The key
-      // itself is displayed either way (it exists locally and the copy-once
-      // secret must be shown now).
+      // Honest durability reporting. NO client re-POST on durable:false — key
+      // creation is NOT idempotent (a retry would mint a second key). The
+      // server already waited (bounded 22s gate); the failure backstop
+      // re-syncs automatically. The key itself is displayed either way (the
+      // copy-once secret must be shown now).
       if (res.durable === false) {
         toast.warning('API key created — Telegram sync pending', {
           description: 'The key works on this server now; the backup will finish syncing automatically.',
@@ -410,240 +460,267 @@ export function ApiKeysView() {
     }
   }
 
-  async function copy(key: string) {
-    await navigator.clipboard.writeText(key)
-    toast.success('API key copied')
-  }
-
   return (
     <div>
       <PageHeader
         title="API Keys"
         description="Scoped, rate-limited, expiring bearer tokens for the CLI and REST API."
         actions={
-          <Button size="sm" onClick={() => { setCreateForm(EMPTY_FORM); setCreateOpen(true) }} className="bg-primary hover:bg-primary/90 text-primary-foreground">
-            <Plus className="size-4" /> New key
+          <Button
+            size="sm"
+            onClick={() => {
+              setCreateForm(EMPTY_FORM)
+              setCreateOpen(true)
+            }}
+            className="h-8 bg-emerald-500 text-emerald-950 hover:bg-emerald-400"
+          >
+            <Plus className="size-3.5" /> New key
           </Button>
         }
       />
 
-      <Card className="bg-primary/5 border-primary/20 p-4 mb-4 flex items-start gap-3">
-        <ShieldAlert className="size-4 text-primary mt-0.5 shrink-0" />
-        <div className="text-xs text-stone-700 dark:text-stone-300">
-          Each key can be scoped to specific operations, restricted to certain collections,
-          rate-limited, and set to expire. Keys with <strong className="text-primary">no scopes</strong> selected
-          have full access. New keys are shown <strong className="text-primary">only once</strong> after creation.
-        </div>
-      </Card>
+      {/* Key security notice — inset strip, not a marketing banner. */}
+      <div className="panel-sub mb-3 flex items-start gap-2.5 p-3">
+        <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          Each key can be scoped to specific operations, restricted to certain collections, rate-limited, and set to
+          expire. Keys with <strong className="text-emerald-400">no scopes</strong> selected have full access. New keys
+          are shown <strong className="text-emerald-400">only once</strong> after creation.
+        </p>
+      </div>
 
-      <Card className="bg-card/40 border-border/60 overflow-hidden">
+      {/* ── Keys table ── */}
+      <div className="panel">
+        <PanelHeader title="Keys" meta={<span className="font-mono">{keys.length} total · {keys.filter((k) => !k.revoked).length} active</span>} />
         {isLoading ? (
-          <div className="py-16 grid place-items-center"><Loader2 className="size-5 animate-spin text-primary" /></div>
-        ) : keys.length === 0 ? (
-          <div className="py-16 text-center text-sm text-muted-foreground">No API keys yet.</div>
-        ) : isMobile ? (
-          // Mobile: card list — no horizontal scroll, big touch targets.
-          <div className="p-3 space-y-2.5 max-h-[70vh] overflow-y-auto">
-            {keys.map((k) => (
-              <div
-                key={k.id}
-                className="rounded-md border border-border/60 bg-card/60 p-3 space-y-2.5"
-              >
-                <div className="flex items-start gap-2">
-                  <KeyRound className="size-4 text-primary mt-0.5 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm break-words">{k.name}</div>
-                    <code className="font-mono text-xs text-muted-foreground break-all">{maskKey(k.key)}</code>
-                  </div>
-                  <StatusBadge k={k} />
-                </div>
-
-                <ScopesRow k={k} />
-
-                {(isLimited(k) || k.expiresAt || k.collectionAllowList.length > 0) && (
-                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border/40">
-                    <LimitsBadges k={k} />
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/40">
-                  <div className="text-[11px] text-muted-foreground/70 font-mono shrink-0">
-                    {k.lastUsedAt ? `used ${timeAgo(k.lastUsedAt)}` : 'never used'}
-                    <span className="mx-1.5">·</span>
-                    {timeAgo(k.createdAt)}
-                  </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      onClick={() => copy(k.key)}
-                      className="size-9 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
-                      aria-label="Copy API key"
-                    >
-                      <Copy className="size-4" />
-                    </button>
-                    <button
-                      onClick={() => openEdit(k)}
-                      disabled={k.revoked}
-                      className="size-9 grid place-items-center rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
-                      aria-label="Edit key restrictions"
-                    >
-                      <Pencil className="size-4" />
-                    </button>
-                    <button
-                      onClick={() => setRevokeTarget(k)}
-                      disabled={k.revoked}
-                      className="size-9 grid place-items-center rounded-md text-muted-foreground hover:text-red-500 hover:bg-red-50 disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
-                      aria-label="Revoke key"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+          <div className="grid place-items-center py-16">
+            <Loader2 className="size-5 animate-spin text-zinc-500" />
           </div>
+        ) : keys.length === 0 ? (
+          <EmptyState
+            icon={<KeyRound className="size-5" />}
+            title="No API keys yet"
+            hint="Mint your first scoped bearer token for the CLI and REST API."
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCreateForm(EMPTY_FORM)
+                  setCreateOpen(true)
+                }}
+                className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400"
+              >
+                <Plus className="size-3.5" /> New key
+              </Button>
+            }
+          />
         ) : (
-          <div className="max-h-[70vh] overflow-y-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent border-border/40 sticky top-0 bg-card/95 backdrop-blur z-10">
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Name</TableHead>
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Key</TableHead>
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Status</TableHead>
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Scopes</TableHead>
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Limits</TableHead>
-                  <TableHead className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70 hidden lg:table-cell">Used</TableHead>
-                  <TableHead className="text-right font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+          <div className="max-h-[calc(100vh-22rem)] overflow-auto scroll-slim overscroll-contain">
+            <table className="w-full border-collapse">
+              <thead className="sticky top-0 z-10 bg-[#0c0c0f]">
+                <tr className="border-b border-zinc-800">
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500">Name</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500">Key</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500">Scopes</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500 hidden md:table-cell">Limits</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500 hidden lg:table-cell">Last used</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500">Status</th>
+                  <th className="h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500 hidden sm:table-cell">Created</th>
+                  <th className="h-9 w-10 px-3 align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500" aria-label="Row actions" />
+                </tr>
+              </thead>
+              <tbody>
                 {keys.map((k) => (
-                  <TableRow key={k.id} className="border-border/30 group align-top">
-                    <TableCell className="font-medium py-2.5">
-                      <div className="break-words">{k.name}</div>
-                      <div className="text-[10px] text-muted-foreground/60 font-mono mt-0.5">{timeAgo(k.createdAt)}</div>
-                    </TableCell>
-                    <TableCell className="py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <code className="font-mono text-xs text-muted-foreground">{maskKey(k.key)}</code>
-                        <Button variant="ghost" size="icon" className="size-6 opacity-60 group-hover:opacity-100" onClick={() => copy(k.key)}>
-                          <Copy className="size-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="py-2.5"><StatusBadge k={k} /></TableCell>
-                    <TableCell className="py-2.5 max-w-[220px]">
-                      <ScopesRow k={k} compact />
-                    </TableCell>
-                    <TableCell className="py-2.5">
-                      <div className="flex flex-col gap-1">
-                        <LimitsBadges k={k} />
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell py-2.5 text-[11px] text-muted-foreground/70 font-mono">
+                  <tr key={k.id} className="group border-b border-zinc-800/60 align-middle transition-colors hover:bg-zinc-900/50">
+                    <Td className="max-w-32">
+                      <div className="truncate text-[13px] font-medium text-zinc-100">{k.name}</div>
+                      {k.collectionAllowList.length > 0 && (
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-600" title={k.collectionAllowList.join(', ')}>
+                          {k.collectionAllowList.length} coll{k.collectionAllowList.length > 1 ? 's' : ''}
+                        </div>
+                      )}
+                    </Td>
+                    <Td>
+                      <span className="flex items-center gap-1.5">
+                        <span className={cn('font-mono text-[12px] break-all', revealedId === k.id ? 'text-zinc-200' : 'text-zinc-500')}>
+                          {revealedId === k.id ? k.key : maskKey(k.key)}
+                        </span>
+                        <button
+                          onClick={() => setRevealedId(revealedId === k.id ? null : k.id)}
+                          className="grid size-6 shrink-0 place-items-center rounded text-zinc-600 opacity-60 transition-colors hover:text-zinc-200 group-hover:opacity-100"
+                          aria-label={revealedId === k.id ? 'Hide key' : 'Reveal key'}
+                          title={revealedId === k.id ? 'Hide key' : 'Reveal key'}
+                        >
+                          {revealedId === k.id ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                        </button>
+                      </span>
+                    </Td>
+                    <Td className="max-w-[220px]">
+                      <ScopesRow k={k} />
+                    </Td>
+                    <Td className="hidden md:table-cell">
+                      <LimitsBadges k={k} />
+                    </Td>
+                    <Td className="hidden font-mono text-[12px] text-zinc-500 lg:table-cell">
                       {k.lastUsedAt ? timeAgo(k.lastUsedAt) : 'never'}
-                    </TableCell>
-                    <TableCell className="text-right py-2.5">
-                      <div className="flex items-center justify-end gap-0.5">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 opacity-60 group-hover:opacity-100 hover:text-primary"
-                          disabled={k.revoked}
-                          onClick={() => openEdit(k)}
-                          aria-label="Edit restrictions"
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 opacity-60 group-hover:opacity-100 hover:text-red-400"
-                          disabled={k.revoked}
-                          onClick={() => setRevokeTarget(k)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                    </Td>
+                    <Td>
+                      <StatusBadge k={k} />
+                    </Td>
+                    <Td className="hidden font-mono text-[12px] text-zinc-500 sm:table-cell">{timeAgo(k.createdAt)}</Td>
+                    <Td className="text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            className="grid size-7 place-items-center rounded-md text-zinc-500 opacity-60 transition-colors hover:bg-zinc-800/60 hover:text-zinc-200 group-hover:opacity-100"
+                            aria-label={`Row actions for ${k.name}`}
+                          >
+                            <MoreHorizontal className="size-4" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44 border-zinc-800 bg-[#101013]">
+                          <DropdownMenuItem
+                            onSelect={() => void copy(k.key)}
+                            className="text-zinc-300 focus:bg-zinc-800/60 focus:text-zinc-50"
+                          >
+                            <Copy className="size-4" /> Copy key
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => openEdit(k)}
+                            disabled={k.revoked}
+                            className="text-zinc-300 focus:bg-zinc-800/60 focus:text-zinc-50"
+                          >
+                            <Pencil className="size-4" /> Rename / edit
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator className="bg-zinc-800" />
+                          <DropdownMenuItem
+                            onSelect={() => setRevokeTarget(k)}
+                            disabled={k.revoked}
+                            className="text-red-400 focus:bg-red-500/10 focus:text-red-300"
+                          >
+                            <Trash2 className="size-4" /> Revoke
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </Td>
+                  </tr>
                 ))}
-              </TableBody>
-            </Table>
+              </tbody>
+            </table>
           </div>
         )}
-      </Card>
+      </div>
 
-      {/* Create dialog */}
+      {/* ── Create dialog ── */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="border-zinc-800 bg-[#101013] sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>New API key</DialogTitle>
-            <DialogDescription>Scope, rate-limit, and expire the key. You can edit these later.</DialogDescription>
+            <DialogTitle className="text-zinc-100">New API key</DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              Scope, rate-limit, and expire the key. You can edit these later.
+            </DialogDescription>
           </DialogHeader>
           <ApiKeyForm form={createForm} setForm={setCreateForm} mode="create" />
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button onClick={create} disabled={creating || !createForm.name.trim()} className="bg-primary hover:bg-primary/90 text-primary-foreground">
+            <Button
+              variant="outline"
+              onClick={() => setCreateOpen(false)}
+              className="border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void create()}
+              disabled={creating || !createForm.name.trim()}
+              className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400"
+            >
               {creating ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />} Generate
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Edit dialog */}
+      {/* ── Edit dialog ── */}
       <Dialog open={editOpen} onOpenChange={(v) => { setEditOpen(v); if (!v) setEditTarget(null) }}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="border-zinc-800 bg-[#101013] sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Pencil className="size-4 text-primary" /> Edit "{editTarget?.name}"
+            <DialogTitle className="flex items-center gap-2 text-zinc-100">
+              <Pencil className="size-4 text-emerald-400" /> Edit &quot;{editTarget?.name}&quot;
             </DialogTitle>
-            <DialogDescription>Update scopes, expiry, allowlists, and rate limits.</DialogDescription>
+            <DialogDescription className="text-zinc-500">
+              Update scopes, expiry, allowlists, and rate limits.
+            </DialogDescription>
           </DialogHeader>
           <ApiKeyForm form={editForm} setForm={setEditForm} mode="edit" />
           <DialogFooter>
-            <Button variant="ghost" onClick={() => { setEditOpen(false); setEditTarget(null) }}>Cancel</Button>
-            <Button onClick={saveEdit} disabled={saving} className="bg-primary hover:bg-primary/90 text-primary-foreground">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setEditOpen(false)
+                setEditTarget(null)
+              }}
+              className="border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void saveEdit()}
+              disabled={saving}
+              className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400"
+            >
               {saving ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />} Save changes
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Reveal newly created key */}
+      {/* ── Reveal newly created key — shown ONCE ── */}
       <Dialog open={!!createdKey} onOpenChange={(v) => !v && setCreatedKey(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="border-zinc-800 bg-[#101013] sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="size-4 text-primary" /> API key created
+            <DialogTitle className="flex items-center gap-2 text-zinc-100">
+              <KeyRound className="size-4 text-emerald-400" /> API key created
             </DialogTitle>
-            <DialogDescription>Copy it now — you won&apos;t see the full key again.</DialogDescription>
+            <DialogDescription className="text-zinc-500">
+              Copy it now — you won&apos;t see the full key again.
+            </DialogDescription>
           </DialogHeader>
-          <div className="rounded-md border border-primary/30 bg-primary/5 p-3">
-            <code className="font-mono text-sm text-primary break-all">{createdKey}</code>
+          <div className="rounded-md border border-emerald-400/30 bg-emerald-400/10 p-3">
+            <code className="break-all font-mono text-[13px] text-emerald-400">{createdKey}</code>
           </div>
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Store it in a password manager or your CLI config (<code className="font-mono">onyx login --key …</code>).
+            The plaintext is never retrievable again — only its salted hash is kept.
+          </p>
           <DialogFooter>
-            <Button variant="outline" onClick={() => createdKey && copy(createdKey)}>
+            <Button
+              variant="outline"
+              onClick={() => createdKey && void copy(createdKey)}
+              className="border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40"
+            >
               <Copy className="size-4" /> Copy
             </Button>
-            <Button onClick={() => setCreatedKey(null)} className="bg-primary hover:bg-primary/90 text-primary-foreground">
+            <Button onClick={() => setCreatedKey(null)} className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400">
               Done
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Revoke confirm */}
+      {/* ── Revoke confirm ── */}
       <AlertDialog open={!!revokeTarget} onOpenChange={(v) => !v && setRevokeTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="border-zinc-800 bg-[#101013]">
           <AlertDialogHeader>
-            <AlertDialogTitle>Revoke "{revokeTarget?.name}"?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogTitle className="text-zinc-100">Revoke &quot;{revokeTarget?.name}&quot;?</AlertDialogTitle>
+            <AlertDialogDescription className="text-zinc-500">
               Any CLI or API request using this key will immediately stop working. The key cannot be reactivated.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={revoking}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmRevoke} disabled={revoking} className="bg-red-500 hover:bg-red-600 text-white">
+            <AlertDialogCancel disabled={revoking} className="border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmRevoke()} disabled={revoking} className="bg-red-500 text-white hover:bg-red-600">
               {revoking ? <Loader2 className="size-4 animate-spin" /> : null} Revoke
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -657,43 +734,35 @@ export function ApiKeysView() {
 
 function StatusBadge({ k }: { k: ApiKeyView }) {
   if (k.revoked) {
-    return <Badge variant="outline" className="font-mono text-[10px] border-red-400/30 text-red-500">revoked</Badge>
+    return <span className="inline-flex items-center rounded border border-red-400/25 bg-red-400/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-red-400">revoked</span>
   }
   if (isExpired(k)) {
-    return <Badge variant="outline" className="font-mono text-[10px] border-amber-400/40 text-amber-600">expired</Badge>
+    return <span className="inline-flex items-center rounded border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-amber-400">expired</span>
   }
   return (
-    <Badge variant="outline" className="font-mono text-[10px] border-primary/30 text-primary">
-      <CheckCircle2 className="size-2.5 mr-1" /> active
-    </Badge>
+    <span className="inline-flex items-center gap-1 rounded border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-emerald-400">
+      <CheckCircle2 className="size-2.5" /> active
+    </span>
   )
 }
 
-function ScopesRow({ k, compact }: { k: ApiKeyView; compact?: boolean }) {
+function ScopesRow({ k }: { k: ApiKeyView }) {
   if (k.scopes.length === 0) {
     return (
-      <Badge variant="outline" className="font-mono text-[10px] border-primary/30 text-primary">
-        <Crown className="size-2.5 mr-1" /> Full access
-      </Badge>
-    )
-  }
-  if (compact) {
-    return (
-      <div className="flex flex-wrap gap-1">
-        {k.scopes.map((s) => (
-          <Badge key={s} variant="outline" className={`font-mono text-[10px] ${SCOPE_BADGE_CLASS[s as ScopeName] || ''}`}>
-            {s}
-          </Badge>
-        ))}
-      </div>
+      <span className="inline-flex items-center gap-1 rounded border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-emerald-400">
+        <Crown className="size-2.5" /> Full access
+      </span>
     )
   }
   return (
     <div className="flex flex-wrap gap-1">
       {k.scopes.map((s) => (
-        <Badge key={s} variant="outline" className={`font-mono text-[10px] ${SCOPE_BADGE_CLASS[s as ScopeName] || ''}`}>
-          {SCOPE_LABELS[s as ScopeName] || s}
-        </Badge>
+        <span
+          key={s}
+          className={cn('inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide', SCOPE_CHIP[s as ScopeName] ?? 'border-zinc-700 bg-zinc-800/40 text-zinc-400')}
+        >
+          {s}
+        </span>
       ))}
     </div>
   )
@@ -703,35 +772,28 @@ function LimitsBadges({ k }: { k: ApiKeyView }) {
   const badges: ReactNode[] = []
   if (k.rateLimitPerMin) {
     badges.push(
-      <Badge key="rpm" variant="outline" className="font-mono text-[10px] border-border/60 text-muted-foreground">
-        <Gauge className="size-2.5 mr-1" /> {k.rateLimitPerMin}/min
-      </Badge>,
+      <span key="rpm" className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-500">
+        <Gauge className="size-2.5" /> {k.rateLimitPerMin}/min
+      </span>,
     )
   }
   if (k.rateLimitMbPerDay) {
     badges.push(
-      <Badge key="mbd" variant="outline" className="font-mono text-[10px] border-border/60 text-muted-foreground">
-        <Database className="size-2.5 mr-1" /> {k.rateLimitMbPerDay}MB/day
-      </Badge>,
+      <span key="mbd" className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-500">
+        <Database className="size-2.5" /> {k.rateLimitMbPerDay}MB/day
+      </span>,
     )
   }
   if (k.expiresAt) {
     const expired = isExpired(k)
     badges.push(
-      <Badge key="exp" variant="outline" className={`font-mono text-[10px] ${expired ? 'border-amber-400/40 text-amber-600' : 'border-border/60 text-muted-foreground'}`}>
-        <Clock className="size-2.5 mr-1" /> {expired ? 'expired' : `exp ${new Date(k.expiresAt).toLocaleDateString()}`}
-      </Badge>,
-    )
-  }
-  if (k.collectionAllowList.length) {
-    badges.push(
-      <Badge key="coll" variant="outline" className="font-mono text-[10px] border-border/60 text-muted-foreground">
-        {k.collectionAllowList.length} coll{k.collectionAllowList.length > 1 ? 's' : ''}
-      </Badge>,
+      <span key="exp" className={cn('inline-flex items-center gap-1 font-mono text-[10px]', expired ? 'text-amber-400' : 'text-zinc-500')}>
+        <Clock className="size-2.5" /> {expired ? 'expired' : `exp ${new Date(k.expiresAt).toLocaleDateString()}`}
+      </span>,
     )
   }
   if (badges.length === 0) {
-    return <span className="text-[11px] text-muted-foreground/50 font-mono">unlimited</span>
+    return <span className="font-mono text-[11px] text-zinc-600">{isLimited(k) ? '' : 'unlimited'}</span>
   }
-  return <>{badges}</>
+  return <div className="flex flex-col gap-1">{badges}</div>
 }

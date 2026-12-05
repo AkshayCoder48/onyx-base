@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
-import { findFileById, resolveFileBotToken, resolveFileBotApiBaseUrl, markFileLinkRevoked } from '@/lib/data-store'
+import { findFileByIdWithRehydrate, resolveFileBotToken, resolveFileBotApiBaseUrl } from '@/lib/data-store'
 import {
   getCachedFileDownloadUrl,
   invalidateCachedFileUrl,
@@ -49,7 +49,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const user = auth.user
 
   const { id } = await params
-  const file = findFileById(user.dbUserId, id)
+  // Converged lookup: a file created seconds ago on another instance must
+  // resolve here too (fresh manifest pull on miss) before a 404.
+  const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
   // ?force=1 → bust the cache so the next call hits Telegram for a brand-new URL.

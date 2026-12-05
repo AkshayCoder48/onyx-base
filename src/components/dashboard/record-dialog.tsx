@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { TypeBadge, durableRetryWaitMs } from './shared'
 import { useApi, type RecordView, type CollectionView } from '@/lib/api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Save } from 'lucide-react'
+import { Loader2, Save, Braces, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 
 interface Props {
@@ -37,7 +37,7 @@ export function RecordDialog({ open, onOpenChange, record }: Props) {
   // cascading re-render.
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-w-lg border-zinc-800 bg-[#101013] sm:max-w-lg">
         {open && (
           <RecordForm
             key={record ? `edit:${record.collection}/${record.key}` : 'create'}
@@ -76,8 +76,49 @@ function RecordForm({
     setRawValue((cur) => coerceToType(cur, next))
   }
 
+  /** Light auto-detect: when the typed text unambiguously parses as a JSON
+   *  object/array (starts with { or [ AND JSON.parse succeeds), switch the
+   *  type selector automatically. Strings never auto-flip to number/boolean. */
+  function onValueChange(next: string) {
+    setRawValue(next)
+    if (type === 'string') {
+      const t = next.trim()
+      if (t.startsWith('{') || t.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(t)
+          if (parsed && typeof parsed === 'object') {
+            setType(Array.isArray(parsed) ? 'array' : 'object')
+          }
+        } catch {
+          /* incomplete JSON while typing — leave as string */
+        }
+      }
+    }
+  }
+
   function buildValue(): unknown {
     return parseForStorage(rawValue, type)
+  }
+
+  /** Pretty-print the value when it parses as JSON. */
+  function formatJson() {
+    try {
+      const parsed = JSON.parse(rawValue)
+      setRawValue(JSON.stringify(parsed, null, 2))
+      if (type === 'string') setType(Array.isArray(parsed) ? 'array' : 'object')
+      toast.success('Formatted JSON')
+    } catch {
+      toast.error('Not valid JSON — nothing to format')
+    }
+  }
+
+  async function copyValue() {
+    try {
+      await navigator.clipboard.writeText(rawValue)
+      toast.success('Value copied')
+    } catch {
+      toast.error('Clipboard unavailable')
+    }
   }
 
   async function save() {
@@ -86,7 +127,7 @@ function RecordForm({
       return
     }
     setSaving(true)
-    // V6 optimistic echo — the record appears in the database tab instantly.
+    // V6 optimistic echo — the record appears in the explorer instantly.
     const collection0 = collection
     const key0 = key.trim()
     const value0 = buildValue()
@@ -153,84 +194,109 @@ function RecordForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{record ? 'Edit record' : 'New record'}</DialogTitle>
-        <DialogDescription>
+        <DialogTitle className="text-zinc-100">{record ? 'Edit key' : 'New key'}</DialogTitle>
+        <DialogDescription className="text-zinc-500">
           Stored as typed JSON. Writes mirror to Telegram instantly.
         </DialogDescription>
       </DialogHeader>
 
-        <div className="space-y-4 py-2">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs">Key</Label>
-              <Input
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                placeholder="coins"
-                className="font-mono text-sm h-9"
-                disabled={!!record}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Collection</Label>
-              <Select value={collection} onValueChange={setCollection} disabled={!!record}>
-                <SelectTrigger className="h-9 font-mono text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {collections.map((c) => (
-                    <SelectItem key={c.id} value={c.name} className="font-mono text-sm">
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                  {!collections.some((c) => c.name === 'default') && (
-                    <SelectItem value="default">default</SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
+      <div className="space-y-4 py-1">
+        <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs">Type</Label>
-              <TypeBadge type={type} />
-            </div>
-            <Select value={type} onValueChange={changeType}>
-              <SelectTrigger className="h-9">
+            <Label className="text-xs text-zinc-400">Key</Label>
+            <Input
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder="coins"
+              className="h-9 rounded-md border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200 placeholder:text-zinc-600"
+              disabled={!!record}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs text-zinc-400">Collection</Label>
+            <Select value={collection} onValueChange={setCollection} disabled={!!record}>
+              <SelectTrigger className="h-9 rounded-md border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="border-zinc-800 bg-[#101013]">
+                {collections.map((c) => (
+                  <SelectItem key={c.id} value={c.name} className="font-mono text-[13px]">
+                    {c.name}
+                  </SelectItem>
+                ))}
+                {!collections.some((c) => c.name === 'default') && (
+                  <SelectItem value="default" className="font-mono text-[13px]">default</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-zinc-400">Type</Label>
+            <Select value={type} onValueChange={changeType}>
+              <SelectTrigger className="h-9 rounded-md border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-zinc-800 bg-[#101013]">
                 {TYPES.map((t) => (
-                  <SelectItem key={t} value={t} className="font-mono text-sm">{t}</SelectItem>
+                  <SelectItem key={t} value={t} className="font-mono text-[13px]">{t}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Value</Label>
-            <Textarea
-              value={rawValue}
-              onChange={(e) => setRawValue(e.target.value)}
-              placeholder={type === 'string' ? '500' : type === 'boolean' ? 'true' : type === 'object' ? '{\n  "name": "alice"\n}' : '[]'}
-              className="font-mono text-sm min-h-[120px] resize-y"
-            />
-            <p className="text-[11px] text-muted-foreground/70">
-              {type === 'object' || type === 'array' ? 'Valid JSON required.' : type === 'number' ? 'Numeric value.' : type === 'boolean' ? 'true or false.' : 'Plain text.'}
-            </p>
+          <div className="flex items-end justify-end pb-1">
+            <TypeBadge type={type} className="text-[11px]" />
           </div>
         </div>
 
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
-            Cancel
-          </Button>
-          <Button onClick={save} disabled={saving} className="bg-primary hover:bg-primary/90 text-primary-foreground">
-            {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-            {record ? 'Save changes' : 'Create record'}
-          </Button>
-        </DialogFooter>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Label className="text-xs text-zinc-400">Value</Label>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={formatJson}
+                className="h-6 rounded-md px-2 font-mono text-[11px] text-zinc-500 hover:bg-zinc-800/40 hover:text-zinc-200"
+                title="Pretty-print the value when it parses as JSON"
+              >
+                <Braces className="size-3" /> Format JSON
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void copyValue()}
+                className="h-6 rounded-md px-2 font-mono text-[11px] text-zinc-500 hover:bg-zinc-800/40 hover:text-zinc-200"
+              >
+                <Copy className="size-3" /> Copy
+              </Button>
+            </div>
+          </div>
+          <Textarea
+            value={rawValue}
+            onChange={(e) => onValueChange(e.target.value)}
+            placeholder={type === 'string' ? '500' : type === 'boolean' ? 'true' : type === 'object' ? '{\n  "name": "alice"\n}' : '[]'}
+            className="min-h-48 rounded-md border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200 placeholder:text-zinc-700 focus-visible:ring-emerald-400/20"
+          />
+          <p className="text-[11px] text-zinc-600">
+            {type === 'object' || type === 'array' ? 'Valid JSON required.' : type === 'number' ? 'Numeric value.' : type === 'boolean' ? 'true or false.' : 'Plain text.'}
+          </p>
+        </div>
+      </div>
+
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving} className="text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-100">
+          Cancel
+        </Button>
+        <Button onClick={save} disabled={saving} className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400">
+          {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+          {record ? 'Save changes' : 'Create key'}
+        </Button>
+      </DialogFooter>
     </>
   )
 }

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import {
-  findFileByPublicId,
+  findFileByPublicIdFresh,
   incrementFileDownload,
   resolveFileBotToken,
   resolveFileBotApiBaseUrl,
@@ -159,7 +159,11 @@ async function GETImpl(req: NextRequest, id: string) {
     /* V5 unavailable → fall through to V4 */
   }
 
-  const file = findFileByPublicId(id)
+  // Converged public lookup: a permanent link minted seconds ago on another
+  // instance must not 404 here while the manifest converges. On a local miss
+  // this pulls the fresh account index + rehydrates changed accounts
+  // (bounded, best-effort) before falling through to 404.
+  const file = await findFileByPublicIdFresh(id)
   if (!file) {
     return new Response('File not found.', { status: 404, headers: { 'Content-Type': 'text/plain' } })
   }
@@ -168,8 +172,16 @@ async function GETImpl(req: NextRequest, id: string) {
   const tokenParam = req.nextUrl.searchParams.get('t')
   let hasSignedAccess = false
   if (tokenParam) {
-    const { valid } = verifyDownloadToken(file.fileId, tokenParam)
-    hasSignedAccess = valid
+    // Guarded: getDownloadSecret() THROWS when the signing secret env is
+    // unset (fail-closed by design) — an unguarded call here turned EVERY
+    // /f/<id>?t=… request into a raw 500. Treat an unconfigured secret as
+    // "no signed-token support" (invalid) instead of crashing the route.
+    try {
+      const { valid } = verifyDownloadToken(file.fileId, tokenParam)
+      hasSignedAccess = valid
+    } catch {
+      hasSignedAccess = false
+    }
   }
 
   if (!file.isPublic && !hasSignedAccess) {

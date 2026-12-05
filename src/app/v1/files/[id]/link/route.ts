@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, getPublicOrigin } from '@/lib/auth'
-import { findFileById, resolveFileBotToken } from '@/lib/data-store'
+import { findFileByIdWithRehydrate, resolveFileBotToken, resolveFileBotApiBaseUrl } from '@/lib/data-store'
 import {
   getCachedTelegramDirectUrl,
   invalidateCachedFileUrl,
@@ -28,16 +28,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!z.ok) return authorizeFailResponse(z)
 
   const { id } = await params
-  const file = findFileById(user.dbUserId, id)
+  // Converged lookup: recently-uploaded files resolve from every instance.
+  const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
   const force = req.nextUrl.searchParams.get('force') === '1'
+  // The botApiBaseUrl MUST travel with the bot token everywhere: the URL
+  // cache key is a (token, backend) fingerprint, and getFile must be issued
+  // against the backend that actually holds the file.
+  const botToken = resolveFileBotToken(file)
+  const botApiBaseUrl = resolveFileBotApiBaseUrl(file)
   if (force) {
-    invalidateCachedFileUrl(file.telegramFileId, resolveFileBotToken(file))
+    invalidateCachedFileUrl(file.telegramFileId, botToken, botApiBaseUrl)
   }
 
-  const botToken = resolveFileBotToken(file)
-  const resolved = await getCachedTelegramDirectUrl(file.telegramFileId, botToken)
+  const resolved = await getCachedTelegramDirectUrl(file.telegramFileId, botToken, botApiBaseUrl)
   if (!resolved) {
     return fail(
       'Could not resolve a download URL from Telegram. The file may exceed the cloud Bot API 20 MB download limit (a local Bot API server is required for larger files).',

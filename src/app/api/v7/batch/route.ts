@@ -22,7 +22,7 @@ export const runtime = 'nodejs'
  *
  * Per-op authorization mirrors the v1 surface: get/list need `read`,
  * set needs `write`, delete needs `delete` (plus collection allow-lists and
- * byte quotas). This is the assistant's low-invocation transport: a
+ * byte quotas). This is a low-invocation transport for grouped ops: a
  * multi-step plan costs ONE function invocation instead of N.
  *
  * PERF (overhaul): all `set` ops in one batch are applied with ONE merged

@@ -242,7 +242,7 @@ match the sidebar exactly.
 | **Email Automation** | Privacy-first email automation API. Connect YOUR MCPEmail key as a NAMED credential (\`personal_email\`, \`work_email\`… — live handshake on save, mirrored to your private pinned Telegram manifest), then send via \`/api/email/send\` referencing the name. \`$VAR_NAME$\` variable engine (missing variables abort the send), stored templates, per-credential custom rate limits, request-ID status tracking, and a strict two-credential boundary: the platform \`kv_live_*\` key authenticates you to this API; your \`mcpe_*\` key authenticates the MCPEmail hop. No project-wide fallback — fail closed. |
 | **Public Share** | Create scoped, rate-limited, expiring, revocable share tokens that wrap exactly one \`(collection, key)\` pair. Choose mode, allowed ops, max value length, incr bounds, per-IP rate limit, and TTL. Each token comes with copy-paste-ready \`readUrl\` and \`writeUrl\`. |
 | **API Playground** | An interactive REST explorer: pick an endpoint, fill in the parameters, hit **Send**, and inspect the raw JSON response. Auto-injects your current API key as the Bearer header. |
-| **Docs** | This in-app reference. Copy buttons on every code block, multi-language examples, and a **Copy for LLMs** button at the top to grab the whole spec for an AI assistant (it fetches this very \`/llms.txt\` file). |
+| **Docs** | This in-app reference. Copy buttons on every code block, multi-language examples, and a **Copy for LLMs** button at the top to grab the whole spec (it fetches this very \`/llms.txt\` file). |
 | **Logs** | An append-only audit trail of every API event on your account: \`set\`, \`delete\`, \`login\`, \`apikey.create\`, \`share.create\`, file upload, \`export\`, and more. Each entry includes the action, the key/collection touched, the source (\`dashboard\` / \`cli\` / \`api\` / \`share\`), and a timestamp. Filter by action type, paginate through history. Every log entry is also mirrored into your Telegram chat as a structured message. |
 | **Analytics** | Aggregate charts over your account activity: requests per day, top actions, top keys, share-token usage, file-download counts. All data is derived from the same logs table the Logs tab shows — just rolled up. |
 | **Diagnostics** | System health, storage queue depth, and error triage — liveness of the Telegram durable layer at a glance. |
@@ -463,12 +463,6 @@ safe across serverless instances. The browser client (\`src/lib/v7/boot.ts\`)
 pairs this with a localStorage-persisted boot cache (instant paint), client-
 side search/filter derivations (zero network per keystroke) and optimistic
 writes with exact-snapshot rollback.
-
-The **AI Assistant V2** runs entirely in the browser on top of this: a
-BYOK (bring-your-own-key) OpenAI-compatible planner called directly from
-the client (zero server AI work) + a deterministic command grammar fallback,
-with the whole app exposed as tools (records, collections, keys, tokens,
-files, email, navigation). Every mutation is confirmation-gated by the UI.
 
 V7 'Ignis' is also the **Telegram chat architecture** (see §10): a
 Log-Structured Merge Tree (IgnisDB architecture) whose RAM is byte-budgeted
@@ -1218,7 +1212,7 @@ cli/
   **Docs** tab — including the **Single page** tab which renders this very
   file end-to-end inside the dashboard.
 - The **Copy for LLMs** button at the top of the Docs tab fetches this
-  file and writes it to your clipboard for pasting into any AI assistant.
+  file and writes it to your clipboard for offline reference.
 - Telegram Bot API file limits: <https://core.telegram.org/bots/api#sending-files>
 - Local Bot API server: <https://github.com/tdlib/telegram-bot-api>
 - llms.txt convention: <https://llmstxt.org>

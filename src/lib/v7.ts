@@ -17,7 +17,7 @@
  *      from localStorage with ZERO parse cost.
  *
  *   3. /api/v7/batch — multiple operations in one round trip (used by the
- *      assistant and power flows to keep function invocations low).
+ *      flows to keep function invocations low).
  *
  * Correctness note on ETags: the tag is a SHA-256 of the exact response
  * body. Equal body ⇒ equal tag, different body ⇒ different tag (collision

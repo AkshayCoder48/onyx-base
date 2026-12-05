@@ -513,7 +513,7 @@ const SPEC = {
       post: {
         summary: 'V7 Ignis: batch KV operations in one round trip',
         description:
-          'Execute up to 25 KV operations in a single function invocation. Ops: get / set / delete / list (each with optional collection). Per-op authorization mirrors the v1 surface (read scope for get/list, write for set, delete for delete). One op failing never aborts the batch — every op is answered individually. The AI assistant uses this as its low-invocation transport.',
+          'Execute up to 25 KV operations in a single function invocation. Ops: get / set / delete / list (each with optional collection). Per-op authorization mirrors the v1 surface (read scope for get/list, write for set, delete for delete). One op failing never aborts the batch — every op is answered individually. A low-invocation transport for grouped dashboard ops.',
         requestBody: {
           required: true,
           content: {

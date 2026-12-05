@@ -22,7 +22,7 @@
  *      UI reflects the change instantly), the network confirms after,
  *      and any failure rolls the cache back to the exact snapshot.
  *
- * Zero server-side assistant state: this module + the agent run entirely
+ * Zero server-side state: this module runs entirely
  * in the browser. The deployment provider only ever sees the same REST
  * calls the dashboard itself makes.
  */
@@ -242,115 +242,8 @@ function finishBoot(
   return { status: 'updated-200', payload }
 }
 
-/* ────────────────────────────────────────────────────────────────────────────
- * Optimistic mutations
- * ──────────────────────────────────────────────────────────────────────────── */
-
-type ApiFn = <T = unknown>(path: string, opts?: RequestInit) => Promise<T>
-
-function detectType(value: unknown): string {
-  if (typeof value === 'number') return 'number'
-  if (typeof value === 'boolean') return 'boolean'
-  if (Array.isArray(value)) return 'array'
-  if (value && typeof value === 'object') return 'object'
-  return 'string'
-}
-
-/** Invalidate the derived views after any record mutation (background). */
-function invalidateRecordViews(qc: QueryClient): void {
-  qc.invalidateQueries({ queryKey: ['stats'] })
-  qc.invalidateQueries({ queryKey: ['logs'] })
-  qc.invalidateQueries({ queryKey: ['collections'] })
-  qc.invalidateQueries({ queryKey: ['analytics'] })
-}
-
 /**
- * Create/update a record OPTIMISTICALLY: the ['records'] cache updates
- * immediately, the POST confirms in the background, failures roll back to
- * the exact pre-mutation snapshot.
- */
-export async function optimisticSetRecord(
-  api: ApiFn,
-  qc: QueryClient,
-  opts: { key: string; value: unknown; collection?: string },
-): Promise<{ record: RecordView & { durable?: boolean } }> {
-  const recordsKey = ['records'] as const
-  const collection = opts.collection || 'default'
-  const before = qc.getQueryData<{ records: RecordView[] }>(recordsKey)
-
-  // 1) local echo — the UI reflects the write at frame one
-  const existing = before?.records.find((r) => r.key === opts.key && r.collection === collection)
-  const optimistic: RecordView = {
-    key: opts.key,
-    value: opts.value,
-    valueType: detectType(opts.value),
-    collection,
-    updatedAt: new Date().toISOString(),
-    createdAt: existing?.createdAt ?? new Date().toISOString(),
-  }
-  if (before) {
-    const next = [
-      ...before.records.filter((r) => !(r.key === opts.key && r.collection === collection)),
-      optimistic,
-    ]
-    qc.setQueryData(recordsKey, { records: next, count: next.length }, { updatedAt: Date.now() })
-  }
-
-  try {
-    // 2) network confirm
-    const res = await api<{ record: RecordView & { durable?: boolean } }>('/api/dashboard/records', {
-      method: 'POST',
-      body: JSON.stringify({ key: opts.key, value: opts.value, collection }),
-    })
-    // 3) reconcile with the server's truth
-    const cur = qc.getQueryData<{ records: RecordView[] }>(recordsKey)
-    if (cur) {
-      const next = [
-        ...cur.records.filter((r) => !(r.key === opts.key && r.collection === collection)),
-        res.record,
-      ]
-      qc.setQueryData(recordsKey, { records: next, count: next.length }, { updatedAt: Date.now() })
-    }
-    invalidateRecordViews(qc)
-    return res
-  } catch (err) {
-    // 4) rollback to the snapshot
-    if (before) qc.setQueryData(recordsKey, before, { updatedAt: Date.now() })
-    throw err
-  }
-}
-
-/**
- * Delete a record OPTIMISTICALLY (same snapshot/rollback contract).
- */
-export async function optimisticDeleteRecord(
-  api: ApiFn,
-  qc: QueryClient,
-  opts: { key: string; collection?: string },
-): Promise<void> {
-  const recordsKey = ['records'] as const
-  const collection = opts.collection || 'default'
-  const before = qc.getQueryData<{ records: RecordView[] }>(recordsKey)
-
-  if (before) {
-    const next = before.records.filter((r) => !(r.key === opts.key && r.collection === collection))
-    qc.setQueryData(recordsKey, { records: next, count: next.length }, { updatedAt: Date.now() })
-  }
-
-  try {
-    await api(
-      `/api/dashboard/records/${encodeURIComponent(opts.key)}?collection=${encodeURIComponent(collection)}`,
-      { method: 'DELETE' },
-    )
-    invalidateRecordViews(qc)
-  } catch (err) {
-    if (before) qc.setQueryData(recordsKey, before, { updatedAt: Date.now() })
-    throw err
-  }
-}
-
-/**
- * V6 batch call — the assistant's low-invocation transport. Returns the
+ * V6 batch call — a low-invocation transport for grouped dashboard ops. Returns the
  * per-op results array.
  */
 export async function v7Batch(

@@ -4,27 +4,27 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
-  Onyx Base — SUNRISE GLASS design system
+  ONYXBASE — DARK DATABASE PLATFORM design system
   ──────────────────────────────────────────────────────────────
-  Light, warm, high-contrast glassmorphism. Frosted-WHITE glass
-  cards float over a warm sunrise aurora (peach/coral/amber/rose).
+  Professional, information-dense console aesthetic
+  (Neon Console / Supabase Dashboard mental model).
 
-  Token         HEX / RGBA          Usage
-  Aurora base   #fff2e6 → #ffd9c4   page background (diagonal)
-  Peach glow    #ffd9a8             radial top-left
-  Coral glow    #ff9d7a             radial top-right
-  Amber glow    #ef8f2a (soft)      radial bottom-right
-  Rose glow     #ff8fa0             radial bottom-left
-  Ink           #1c1512             headings / numbers (near-black)
-  Ink-2         #5c5049             secondary text
-  Ink-3         #8a7768             muted labels
-  Accent coral  #f2521b             THE accent (deeper: #d8410f)
-  Amber         #ef8f2a             supporting hue
-  Rose          #fb7185             negatives / decorative only
-  Emerald       #059669             positive status
-  Glass card    white 0.74 → 0.56   blur(22px) saturate(150%)
+  Token          HEX                  Usage
+  Background     #09090b              page base (near-black)
+  Surface        #101013              cards / panels (.panel)
+  Surface-sub    #0c0c0f              nested surfaces (.panel-sub)
+  Bar            #0b0b0e              top bar / sidebar chrome
+  Foreground     #fafafa              primary text
+  Zinc-300       #d4d4d8              data text
+  Zinc-500       #8e8e96              muted labels
+  Border         #27272a              hairlines (zinc-800)
+  Accent         #10b981              emerald 500 — THE accent
+  Destructive    #ef4444              red 500
+  Radius         0.375rem             tight, technical
   ──────────────────────────────────────────────────────────────
-  No indigo. No violet. No blue gradients. The warmth is the identity.
+  No glassmorphism. No gradients on panels. No big radii.
+  Mono (JetBrains) for data, Inter for UI text, Space Grotesk
+  ONLY for the sidebar wordmark + big page numerals.
 */
 
 @theme inline {
@@ -62,218 +62,211 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
 }
 
-/* ── Sunrise glass palette ── */
+/* ── Dark platform palette (single source of truth — app is dark-only) ── */
 :root {
-  --radius: 1rem;
+  --radius: 0.375rem;
 
-  /* Surfaces — glass over the aurora */
-  --background: #fff2e6;        /* pale peach base */
-  --foreground: #1c1512;        /* near-black warm ink */
-  --card: #ffffff;              /* pure white — used at /40…/70 alpha + blur for glass */
-  --card-foreground: #1c1512;
-  --popover: #ffffff;
-  --popover-foreground: #1c1512;
+  /* Surfaces */
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #101013;
+  --card-foreground: #fafafa;
+  --popover: #101013;
+  --popover-foreground: #fafafa;
 
-  /* Brand — saturated coral (THE accent) */
-  --primary: #f2521b;
-  --primary-foreground: #ffffff;
+  /* Brand — emerald 500. Dark text on green buttons. */
+  --primary: #10b981;
+  --primary-foreground: #052e21;
 
-  /* Secondary — frosted white chip */
-  --secondary: rgba(255, 255, 255, 0.66);
-  --secondary-foreground: #1c1512;
+  /* Secondary — zinc chip surface */
+  --secondary: #18181b;
+  --secondary-foreground: #d4d4d8;
 
-  /* Muted — warm stone */
-  --muted: rgba(255, 255, 255, 0.5);
-  --muted-foreground: #8a7768;   /* muted labels */
-  --ink-2: #5c5049;              /* secondary text */
+  /* Muted */
+  --muted: #131316;
+  --muted-foreground: #8e8e96;
 
-  /* Accent — coral tint wash */
-  --accent: rgba(242, 82, 27, 0.1);
-  --accent-foreground: #d8410f;
+  /* Accent — hover wash */
+  --accent: #1c1c20;
+  --accent-foreground: #fafafa;
 
   /* Destructive */
-  --destructive: #e5484d;
+  --destructive: #ef4444;
+  --destructive-foreground: #fafafa;
 
-  /* Borders / inputs — soft white glass hairlines */
-  --border: rgba(255, 255, 255, 0.78);
-  --input: rgba(255, 255, 255, 0.66);
-  --ring: #f2521b;
+  /* Borders / inputs / ring */
+  --border: #27272a;
+  --input: #27272a;
+  --ring: rgba(16, 185, 129, 0.5);
 
-  /* Charts — coral first, then amber, rose, tan, stone */
-  --chart-1: #f2521b;
-  --chart-2: #ef8f2a;
-  --chart-3: #fb7185;
-  --chart-4: #c9a227;
-  --chart-5: #8a7768;
+  /* Charts — emerald first, then sky / amber / fuchsia / violet */
+  --chart-1: #10b981;
+  --chart-2: #38bdf8;
+  --chart-3: #f59e0b;
+  --chart-4: #d946ef;
+  --chart-5: #8b5cf6;
 
-  /* Sidebar (icon rail) — glass */
-  --sidebar: rgba(255, 255, 255, 0.62);
-  --sidebar-foreground: #1c1512;
-  --sidebar-primary: #f2521b;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(242, 82, 27, 0.12);
-  --sidebar-accent-foreground: #d8410f;
-  --sidebar-border: rgba(255, 255, 255, 0.78);
-  --sidebar-ring: #f2521b;
+  /* Sidebar */
+  --sidebar: #0b0b0e;
+  --sidebar-foreground: #d4d4d8;
+  --sidebar-primary: #10b981;
+  --sidebar-primary-foreground: #052e21;
+  --sidebar-accent: #18181b;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-ring: rgba(16, 185, 129, 0.5);
 }
 
-/* Dark opt-in — warm charcoal glass, still NO blue. */
+/* .dark mirrors :root — the app ships dark-only; keep the opt-in
+   class in sync so any next-themes toggle is a no-op visually. */
 .dark {
-  --background: #221a15;
-  --foreground: #f7ece2;
-  --card: #2d241d;
-  --card-foreground: #f7ece2;
-  --popover: #2d241d;
-  --popover-foreground: #f7ece2;
-  --primary: #ff6b35;
-  --primary-foreground: #1c1512;
-  --secondary: rgba(255, 255, 255, 0.08);
-  --secondary-foreground: #f7ece2;
-  --muted: rgba(255, 255, 255, 0.06);
-  --muted-foreground: #b09a88;
-  --ink-2: #cdb9a8;
-  --accent: rgba(255, 107, 53, 0.14);
-  --accent-foreground: #ffab85;
-  --destructive: #e5484d;
-  --border: rgba(255, 255, 255, 0.1);
-  --input: rgba(255, 255, 255, 0.12);
-  --ring: #ff6b35;
-  --chart-1: #ff6b35;
-  --chart-2: #ef8f2a;
-  --chart-3: #fb7185;
-  --chart-4: #c9a227;
-  --chart-5: #8a7768;
-  --sidebar: rgba(45, 36, 29, 0.7);
-  --sidebar-foreground: #f7ece2;
-  --sidebar-primary: #ff6b35;
-  --sidebar-primary-foreground: #1c1512;
-  --sidebar-accent: rgba(255, 107, 53, 0.16);
-  --sidebar-accent-foreground: #ffab85;
-  --sidebar-border: rgba(255, 255, 255, 0.1);
-  --sidebar-ring: #ff6b35;
+  --radius: 0.375rem;
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #101013;
+  --card-foreground: #fafafa;
+  --popover: #101013;
+  --popover-foreground: #fafafa;
+  --primary: #10b981;
+  --primary-foreground: #052e21;
+  --secondary: #18181b;
+  --secondary-foreground: #d4d4d8;
+  --muted: #131316;
+  --muted-foreground: #8e8e96;
+  --accent: #1c1c20;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --destructive-foreground: #fafafa;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: rgba(16, 185, 129, 0.5);
+  --chart-1: #10b981;
+  --chart-2: #38bdf8;
+  --chart-3: #f59e0b;
+  --chart-4: #d946ef;
+  --chart-5: #8b5cf6;
+  --sidebar: #0b0b0e;
+  --sidebar-foreground: #d4d4d8;
+  --sidebar-primary: #10b981;
+  --sidebar-primary-foreground: #052e21;
+  --sidebar-accent: #18181b;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-ring: rgba(16, 185, 129, 0.5);
 }
 
-/* ─────────────────────────────────────────────────────────────
-   Warm sunrise aurora background — THE signature backdrop.
-   Fixed full-viewport, layered radial gradients (peach / coral /
-   amber / rose) over a diagonal pale-peach base, plus a soft
-   blurred bloom. NEVER substitute an indigo/violet/blue gradient.
-   ───────────────────────────────────────────────────────────── */
+/* Flat near-black page. No aurora, no gradients. */
 body {
-  background-color: #fff2e6;
-  background-image:
-    /* soft blurred bloom — faint coral + amber */
-    radial-gradient(38rem 30rem at 82% 108%, rgba(239, 143, 42, 0.22), transparent 70%),
-    radial-gradient(34rem 26rem at 6% 96%, rgba(255, 143, 160, 0.25), transparent 70%),
-    /* corner glows */
-    radial-gradient(52rem 44rem at -6% -10%, rgba(255, 217, 168, 0.9), transparent 64%),
-    radial-gradient(48rem 42rem at 106% -14%, rgba(255, 157, 122, 0.75), transparent 62%),
-    radial-gradient(46rem 40rem at 108% 112%, rgba(255, 190, 128, 0.5), transparent 64%),
-    radial-gradient(42rem 38rem at -10% 108%, rgba(255, 143, 160, 0.42), transparent 62%),
-    /* diagonal pale-peach base */
-    linear-gradient(135deg, #fff2e6 0%, #ffe4d1 52%, #ffd9c4 100%);
-  background-attachment: fixed;
-  background-repeat: no-repeat;
+  background-color: #09090b;
+  color: #fafafa;
 }
 
-.dark body {
-  background-color: #221a15;
-  background-image:
-    radial-gradient(38rem 30rem at 82% 108%, rgba(239, 143, 42, 0.1), transparent 70%),
-    radial-gradient(34rem 26rem at 6% 96%, rgba(251, 113, 133, 0.08), transparent 70%),
-    radial-gradient(52rem 44rem at -6% -10%, rgba(120, 60, 20, 0.5), transparent 64%),
-    radial-gradient(48rem 42rem at 106% -14%, rgba(160, 70, 30, 0.4), transparent 62%),
-    linear-gradient(135deg, #221a15 0%, #241a14 52%, #1e1510 100%);
+/* Global dark scrollbars — subtle zinc, thin. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #27272a transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #27272a;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
 }
 
-/* ─────────────────────────────────────────────────────────────
-   Frosted-white glass utilities (layered so Tailwind hover states
-   still override correctly)
-   ───────────────────────────────────────────────────────────── */
 @layer utilities {
-  /* Full glass pane — cards, panels, sheets. */
-  .glass {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.56));
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
-    backdrop-filter: blur(22px) saturate(150%);
-    border: 1px solid rgba(255, 255, 255, 0.78);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.6),
-      0 10px 30px -12px rgba(120, 60, 20, 0.28);
+  /* ── The workhorse surface ── */
+  .panel {
+    border-radius: 0.5rem;
+    border: 1px solid #27272a; /* zinc-800 */
+    background: #101013;
   }
 
-  /* Soft glass — small controls: chips, pills, inputs, buttons. */
-  .glass-soft {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.44));
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
-    backdrop-filter: blur(12px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.66);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 4px 14px -8px rgba(120, 60, 20, 0.22);
+  /* Nested / secondary surface (toolbar strips, inset wells) */
+  .panel-sub {
+    border-radius: calc(0.375rem - 2px);
+    border: 1px solid rgba(39, 39, 42, 0.7); /* zinc-800/70 */
+    background: #0c0c0f;
   }
 
-  /* Coral gradient helpers */
-  .text-coral-gradient {
-    background: linear-gradient(135deg, #f2521b, #d8410f);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  /* Table data cell text */
+  .data-cell {
+    font-family: var(--font-jetbrains-mono), monospace;
+    font-size: 13px;
+    color: #d4d4d8; /* zinc-300 */
   }
 
-  .bg-coral-gradient {
-    background: linear-gradient(135deg, #f2521b 0%, #d8410f 100%);
+  /* Mono kbd chip (⌘K-style hints) */
+  .kbd-hint {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.25rem;
+    border: 1px solid #27272a;
+    background: #131316;
+    font-family: var(--font-jetbrains-mono), monospace;
+    font-size: 10px;
+    line-height: 1.2;
+    color: #8e8e96;
   }
 
-  .bg-sunrise-gradient {
-    background: linear-gradient(135deg, #f2521b 0%, #ef8f2a 100%);
+  /* Consistent emerald focus outline */
+  .focus-ring:focus-visible {
+    outline: 2px solid rgba(16, 185, 129, 0.5);
+    outline-offset: 2px;
   }
 
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Subtle float-in for glass cards */
-  .rise-in {
-    animation: rise-in 0.35s ease-out both;
+  /* Slim scroll regions (explicit opt-in on overflow containers) */
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(63, 63, 70, 0.6) transparent;
+  }
+  .scroll-slim::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scroll-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-slim::-webkit-scrollbar-thumb {
+    background: rgba(63, 63, 70, 0.6);
+    border-radius: 99px;
+  }
+  .scroll-slim::-webkit-scrollbar-thumb:hover {
+    background: rgba(82, 82, 91, 0.8);
+  }
+
+  /* COMPATIBILITY SHIMS (part 1 → part 2 transition): the admin dashboard
+     still references the retired sunrise class names. They now resolve to
+     flat dark panels so nothing renders broken until part 2 restyles them. */
+  .glass {
+    background: #101013;
+    border: 1px solid #27272a;
+  }
+  .glass-soft {
+    background: #131316;
+    border: 1px solid #27272a;
   }
 }
 
-/* Display typography + mono numerals */
-h1, h2, h3, .page-title {
-  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
-  letter-spacing: -0.01em;
-}
-
-/* ─────────────────────────────────────────────────────────────
-   Scrollbars — slim, warm
-   ───────────────────────────────────────────────────────────── */
-.scroll-slim {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(138, 119, 104, 0.35) transparent;
-}
-.scroll-slim::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.scroll-slim::-webkit-scrollbar-track {
-  background: transparent;
-}
-.scroll-slim::-webkit-scrollbar-thumb {
-  background: rgba(138, 119, 104, 0.3);
-  border-radius: 99px;
-}
-.scroll-slim::-webkit-scrollbar-thumb:hover {
-  background: rgba(138, 119, 104, 0.5);
-}
-
-/* ─────────────────────────────────────────────────────────────
-   Realtime coral pulse dot
-   ───────────────────────────────────────────────────────────── */
+/* ── Realtime / status pulse dot (emerald) ── */
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.55; transform: scale(0.82); }
@@ -282,227 +275,16 @@ h1, h2, h3, .page-title {
   animation: pulse-dot 1.8s ease-in-out infinite;
 }
 
-/* Subtle float-in for glass cards */
-@keyframes rise-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+/* Plain 150ms view fade (no motion-blur, no directional slides) */
+@keyframes view-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-.rise-in {
-  animation: rise-in 0.35s ease-out both;
-}
-
-/* ─────────────────────────────────────────────────────────────
-   AI Assistant — sunrise-glass chat surface
-   (coral / amber accents, warm ink text; see assistant.tsx)
-   ───────────────────────────────────────────────────────────── */
-.assistant-workspace { color: #1c1512; }
-.assistant-icon {
-  background: linear-gradient(140deg, #f2521b, #ef8f2a);
-  color: white;
-  box-shadow: 0 6px 18px rgba(242, 82, 27, 0.25);
-}
-.assistant-clear {
-  color: #8a7768;
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.7);
-  transition: background 0.2s, color 0.2s;
-}
-.assistant-clear:hover { color: #5c5049; background: #ffffff; }
-.assistant-orb {
-  color: white;
-  background: linear-gradient(140deg, #f2521b, #d8410f);
-  animation: onyx-glow 5s ease-in-out infinite;
-}
-.assistant-eyebrow { color: #f2521b; background: rgba(242, 82, 27, 0.1); }
-.assistant-heading { color: #1c1512; }
-.assistant-heading em { color: #f2521b; }
-.assistant-prompt {
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  box-shadow: 0 8px 28px -24px #5c5049;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-  animation: onyx-enter 0.42s ease both;
-}
-.assistant-prompt:hover {
-  transform: translateY(-3px);
-  border-color: rgba(242, 82, 27, 0.35);
-  box-shadow: 0 15px 32px -22px #f2521b;
-}
-.assistant-prompt-icon { background: rgba(242, 82, 27, 0.1); color: #f2521b; }
-.assistant-message { animation: onyx-enter 0.25s ease both; }
-.assistant-user {
-  background: #f2521b;
-  color: white;
-  box-shadow: 0 8px 24px -14px #f2521b;
-}
-.assistant-result {
-  background: #241812;
-  color: #f5e6d8;
-  border: 1px solid #3a2a20;
-}
-.assistant-confirm { background: #fff5f0; border: 1px solid #ffd9c9; }
-.assistant-approve, .assistant-send {
-  background: #f2521b;
-  color: white;
-  transition: background 0.18s, transform 0.18s;
-}
-.assistant-approve:hover, .assistant-send:hover { background: #d8410f; }
-.assistant-compose { background: linear-gradient(to top, #fff2e6 72%, transparent); }
-.assistant-input {
-  background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 12px 35px -18px rgba(120, 60, 20, 0.35);
-  transition: border-color 0.2s, box-shadow 0.2s;
-}
-.assistant-input:focus-within {
-  border-color: rgba(242, 82, 27, 0.55);
-  box-shadow: 0 12px 35px -18px rgba(242, 82, 27, 0.42), 0 0 0 3px rgba(242, 82, 27, 0.08);
+.view-fade {
+  animation: view-fade-in 0.15s ease-out both;
 }
 
-/* Compositor-friendly entrance motion for the assistant surfaces. */
-@keyframes onyx-enter {
-  from { opacity: 0; transform: translate3d(0, 12px, 0); filter: blur(5px); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-}
-@keyframes onyx-glow {
-  0%, 100% { box-shadow: 0 18px 60px rgba(242, 82, 27, 0.22); }
-  50% { box-shadow: 0 22px 70px rgba(242, 82, 27, 0.34); }
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   V7 IGNIS MOTION SYSTEM
-   ─────────────────────────────────────────────────────────────────────────
-   The complete dashboard motion language: motion-blur entrances,
-   directional view slides, time-sliced staggers, and hover micro-
-   interactions. Every animation uses ONLY compositor-friendly properties
-   (transform / opacity / filter) — zero layout thrash, zero jank, 60fps.
-
-     blur-rise        the signature: rise + de-blur into focus
-     view-in-left     view transition arriving from the left tab
-     view-in-right    view transition arriving from the right tab
-     .stagger > *     time-slicing: children enter in 45ms slices
-                      (first 12 children; later children cap at 540ms)
-     .glass-hover     hover micro-interaction for glass cards
-     .ignis-badge    V7 Ignis brand chip
-   ───────────────────────────────────────────────────────────────────────── */
-@keyframes blur-rise {
-  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.985); filter: blur(12px); }
-  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
-}
-@keyframes view-in-left {
-  from { opacity: 0; transform: translate3d(-30px, 0, 0); filter: blur(9px); }
-  to   { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-}
-@keyframes view-in-right {
-  from { opacity: 0; transform: translate3d(30px, 0, 0); filter: blur(9px); }
-  to   { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-}
-@keyframes ignis-sheen {
-  from { transform: translateX(-120%) skewX(-18deg); }
-  to   { transform: translateX(240%) skewX(-18deg); }
-}
-
-.blur-rise { animation: blur-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.view-enter-left { animation: view-in-left 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.view-enter-right { animation: view-in-right 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
-
-/* Time-slicing: direct children enter one slice apart. Children beyond
-   the 12th share the capped delay so long lists don't wait forever. */
-.stagger > * { animation: blur-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
-.stagger > :nth-child(1)  { animation-delay: 20ms; }
-.stagger > :nth-child(2)  { animation-delay: 65ms; }
-.stagger > :nth-child(3)  { animation-delay: 110ms; }
-.stagger > :nth-child(4)  { animation-delay: 155ms; }
-.stagger > :nth-child(5)  { animation-delay: 200ms; }
-.stagger > :nth-child(6)  { animation-delay: 245ms; }
-.stagger > :nth-child(7)  { animation-delay: 290ms; }
-.stagger > :nth-child(8)  { animation-delay: 335ms; }
-.stagger > :nth-child(9)  { animation-delay: 380ms; }
-.stagger > :nth-child(10) { animation-delay: 425ms; }
-.stagger > :nth-child(11) { animation-delay: 470ms; }
-.stagger > :nth-child(n + 12) { animation-delay: 540ms; }
-
-/* Hover micro-interaction — glass cards lift + their glow warms. */
-.glass-hover {
-  transition:
-    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.28s ease;
-  will-change: transform;
-}
-.glass-hover:hover {
-  transform: translateY(-3px);
-  border-color: rgba(242, 82, 27, 0.28);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    0 18px 40px -16px rgba(120, 60, 20, 0.32),
-    0 10px 30px -14px rgba(242, 82, 27, 0.18);
-}
-
-/* Primary-button light sweep on hover. */
-.sheen { position: relative; overflow: hidden; }
-.sheen::after {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 40%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
-  transform: translateX(-120%) skewX(-18deg);
-  pointer-events: none;
-}
-.sheen:hover::after { animation: ignis-sheen 0.9s cubic-bezier(0.22, 1, 0.36, 1); }
-
-/* V7 Ignis brand chip — warm coral outline with a live pulse. */
-.ignis-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.125rem 0.55rem;
-  border-radius: 999px;
-  font-family: var(--font-mono), monospace;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: #d8410f;
-  background: rgba(242, 82, 27, 0.09);
-  border: 1px solid rgba(242, 82, 27, 0.22);
-}
-.ignis-badge::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #f2521b;
-  animation: pulse-dot 2.4s ease-in-out infinite;
-}
-
-/* Assistant V2 additions — tool chips, LLM badge, settings panel. */
-.assistant-tool-chip {
-  color: #d8410f;
-  background: rgba(242, 82, 27, 0.09);
-  border: 1px solid rgba(242, 82, 27, 0.2);
-  animation: onyx-enter 0.22s ease both;
-}
-.assistant-llm-badge {
-  color: #059669;
-  background: rgba(5, 150, 105, 0.1);
-  border: 1px solid rgba(5, 150, 105, 0.22);
-}
-.assistant-settings {
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 10px 30px -18px rgba(120, 60, 20, 0.3);
-  animation: blur-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Dialog entrances — open state gets the full motion-blur rise (V6). */
-@keyframes ignis-dialog-in {
-  from { opacity: 0; transform: translate(-50%, -46%) scale(0.96); filter: blur(10px); }
-  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
-}
-.ignis-dialog-in { animation: ignis-dialog-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
-
-/* Respect users who prefer stillness: collapse all non-essential motion. */
+/* Respect users who prefer stillness. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

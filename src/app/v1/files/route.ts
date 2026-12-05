@@ -6,7 +6,9 @@ import {
   fileView,
   MAX_FILE_SIZE,
   resolveBotApiBaseUrl,
+  awaitDurabilityGate,
 } from '@/lib/data-store'
+import { convergeAccountView } from '@/lib/kv'
 import { logAction } from '@/lib/kv'
 import { effectiveUploadLimitBytes } from '@/lib/telegram'
 
@@ -28,9 +30,21 @@ export async function GET(req: NextRequest) {
   const z = authorize(user, req, { scope: 'files' })
   if (!z.ok) return authorizeFailResponse(z)
 
-  const files = listFileRecords(user.dbUserId).map((f) => fileView(f, getPublicOrigin(req)))
+  // Converged listing (same net as the dashboard route): never serve a
+  // pre-deletion list, and never answer "no files" from a cold instance.
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+  let files = listFileRecords(user.dbUserId)
+  if (files.length === 0) {
+    const { maybeRehydrateAccount } = await import('@/lib/data-store')
+    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true, force: forceFresh }).catch(() => false)
+    if (rehydrated) files = listFileRecords(user.dbUserId)
+  } else {
+    await convergeAccountView(user, { forceFresh })
+    files = listFileRecords(user.dbUserId)
+  }
+  const views = files.map((f) => fileView(f, getPublicOrigin(req)))
   const maxFileUploadBytes = effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId))
-  return ok({ files, maxFileSize: MAX_FILE_SIZE, maxFileUploadBytes })
+  return ok({ files: views, maxFileSize: MAX_FILE_SIZE, maxFileUploadBytes })
 }
 
 /**
@@ -76,23 +90,39 @@ export async function POST(req: NextRequest) {
   const fileName = file.name || 'untitled'
   const mimeType = file.type || 'application/octet-stream'
 
-  const result = await uploadFile(user.dbUserId, {
-    file: file as unknown as Blob,
-    fileName,
-    mimeType,
-    size: file.size,
-    label,
-    isPublic,
-  })
+  let result: Awaited<ReturnType<typeof uploadFile>>
+  try {
+    result = await uploadFile(user.dbUserId, {
+      file: file as unknown as Blob,
+      fileName,
+      mimeType,
+      size: file.size,
+      label,
+      isPublic,
+    })
+  } catch (err) {
+    console.error('[v1/files] upload failed:', err)
+    return fail('The file upload failed while talking to storage. Please try again.', 502)
+  }
 
   if ('error' in result) {
-    return fail(result.error, 413)
+    // Honest error mapping (the old code answered 413 for EVERY failure).
+    const msg = result.error
+    const status =
+      /not available|not configured|incomplete/i.test(msg) ? 503
+      : /exceeds|limit/i.test(msg) ? 413
+      : 502
+    return fail(msg, status)
   }
+
+  // Durable upload: the manifest pin lands before success is reported.
+  const durable = await awaitDurabilityGate(user.userId, 'file.upload').catch(() => false)
 
   await logAction(user, 'file.upload', undefined, `${fileName} (${file.size} bytes)`, 'api')
 
   return ok({
     file: fileView(result.record, getPublicOrigin(req)),
+    durable,
     maxFileSize: MAX_FILE_SIZE,
     maxFileUploadBytes: effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
   })

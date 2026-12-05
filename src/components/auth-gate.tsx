@@ -70,8 +70,8 @@ export function AuthGate() {
 
   if (bootstrapping) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-primary" />
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader2 className="size-5 animate-spin text-emerald-500" />
       </div>
     )
   }

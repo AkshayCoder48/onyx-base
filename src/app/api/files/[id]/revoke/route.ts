@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
-import { findFileById, resolveFileBotToken, markFileLinkRevoked } from '@/lib/data-store'
+import { findFileByIdWithRehydrate, resolveFileBotToken, resolveFileBotApiBaseUrl, markFileLinkRevoked } from '@/lib/data-store'
 import { invalidateCachedFileUrl } from '@/lib/telegram'
 import { logAction } from '@/lib/kv'
 
@@ -33,11 +33,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const user = auth.user
 
   const { id } = await params
-  const file = findFileById(user.dbUserId, id)
+  // Converged lookup (fresh manifest pull on miss) — a recently-created file
+  // must be revocable from any instance, not just the one that uploaded it.
+  const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
-  // Drop the cached Telegram URL so we never re-serve it.
-  invalidateCachedFileUrl(file.telegramFileId, resolveFileBotToken(file))
+  // Drop the cached Telegram URL so we never re-serve it. NOTE: the third
+  // argument (botApiBaseUrl) is REQUIRED — the URL cache is keyed by the
+  // token+backend fingerprint, so omitting it silently missed the entry for
+  // every file on a custom/local Bot API backend.
+  invalidateCachedFileUrl(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
 
   // Mark the file's link as revoked (records the timestamp on the record).
   const updated = markFileLinkRevoked(user.dbUserId, id)

@@ -63,14 +63,14 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
     }
   }
   return (
-    <div className="relative rounded-lg border border-border/60 bg-stone-900 group">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">{lang}</span>
-        <Button size="sm" variant="ghost" className="h-7 px-2.5 text-[11px] text-stone-300 hover:text-white hover:bg-white/10 opacity-70 group-hover:opacity-100" onClick={copy}>
+    <div className="relative rounded-md border border-zinc-800 bg-[#0c0c0f] group">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-zinc-800">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">{lang}</span>
+        <Button size="sm" variant="ghost" className="h-7 px-2.5 text-[11px] text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/60 opacity-70 group-hover:opacity-100" onClick={copy}>
           {copied ? <><Check className="size-3 mr-1" /> Copied</> : <><Copy className="size-3 mr-1" /> Copy</>}
         </Button>
       </div>
-      <pre className="font-mono text-[12px] leading-relaxed text-stone-100 px-4 py-3 overflow-x-auto scroll-slim max-h-[420px]">
+      <pre className="font-mono text-[12px] leading-relaxed text-zinc-200 px-4 py-3 overflow-x-auto scroll-slim max-h-[420px]">
         <code>{code}</code>
       </pre>
     </div>
@@ -134,12 +134,12 @@ function EndpointCard({
   children?: React.ReactNode
 }) {
   const methodColor =
-    method === 'GET' ? 'bg-primary/15 text-primary border-primary/30'
-    : method === 'POST' ? 'bg-amber-100 text-amber-800 border-amber-300'
-    : method === 'PATCH' ? 'bg-orange-100 text-orange-700 border-orange-300'
-    : 'bg-rose-100 text-rose-700 border-rose-300'
+    method === 'GET' ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400'
+    : method === 'POST' ? 'border-amber-400/25 bg-amber-400/10 text-amber-400'
+    : method === 'PATCH' ? 'border-orange-400/25 bg-orange-400/10 text-orange-400'
+    : 'border-red-400/25 bg-red-400/10 text-red-400'
   return (
-    <div className="rounded-xl border border-border/60 bg-card/30 overflow-hidden">
+    <div className="panel overflow-hidden">
       <div className="p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${methodColor}`}>{method}</span>
@@ -173,9 +173,9 @@ interface FeatureDef {
 
 function FeatureCard({ icon, title, body }: FeatureDef) {
   return (
-    <Card className="p-5 bg-card/40 border-border/60 hover:border-primary/30 transition-colors h-full">
+    <Card className="p-5 bg-card border-border hover:border-emerald-400/30 transition-colors h-full">
       <div className="flex items-start gap-3">
-        <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
+        <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
           {icon}
         </div>
         <div className="min-w-0 flex-1">
@@ -206,9 +206,9 @@ interface TokenDef {
 
 function TokenCard(t: TokenDef) {
   return (
-    <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+    <Card className="p-5 sm:p-6 bg-card border-border">
       <div className="flex flex-wrap items-start gap-3 mb-4">
-        <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
+        <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
           {t.icon}
         </div>
         <div className="flex-1 min-w-0">
@@ -268,8 +268,8 @@ function SinglePageView() {
 
   if (err) {
     return (
-      <Card className="p-5 bg-card/40 border-border/60">
-        <div className="flex items-center gap-2.5 text-rose-700">
+      <Card className="p-5 bg-card border-border">
+        <div className="flex items-center gap-2.5 text-red-400">
           <FileText className="size-4" />
           <span className="text-sm font-medium">Failed to load /llms.txt</span>
         </div>
@@ -280,7 +280,7 @@ function SinglePageView() {
 
   if (text === null) {
     return (
-      <Card className="p-8 bg-card/40 border-border/60 grid place-items-center">
+      <Card className="p-8 bg-card border-border grid place-items-center">
         <div className="flex items-center gap-2.5 text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
           <span className="text-sm">Loading combined doc from /llms.txt…</span>
@@ -301,20 +301,19 @@ function SinglePageView() {
                 This is the exact same content served at{' '}
                 <code className="font-mono text-primary">/llms.txt</code> — the llmstxt.org
                 convention. It combines Overview, Keys &amp; Tokens, Features, REST API, CLI,
-                Realtime, Telegram durability, and Roadmap into a single linear doc that&apos;s
-                safe to paste into any AI assistant.
+                Realtime, Telegram durability, and Roadmap into a single linear doc.
               </p>
             </div>
           </div>
           <Button variant="outline" size="sm" onClick={copyAll} className="gap-1.5 shrink-0">
             {copied
-              ? <><Check className="size-3.5 text-emerald-600" /> Copied</>
+              ? <><Check className="size-3.5 text-emerald-400" /> Copied</>
               : <><Copy className="size-3.5" /> Copy all</>}
           </Button>
         </div>
       </Card>
 
-      <Card className="p-0 bg-card/40 border-border/60 overflow-hidden">
+      <Card className="p-0 bg-card border-border overflow-hidden">
         <div className="flex items-center justify-between px-4 py-2 border-b border-border/40 bg-muted/30">
           <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
             <FileText className="size-3.5" />
@@ -387,7 +386,7 @@ export function DocsView() {
             </Button>
             <Button variant="outline" size="sm" onClick={copyForLlms} className="gap-1.5">
               {llmCopied
-                ? <><Check className="size-3.5 text-emerald-600" /> Copied for LLMs</>
+                ? <><Check className="size-3.5 text-emerald-400" /> Copied for LLMs</>
                 : <><Sparkles className="size-3.5 text-primary" /> Copy for LLMs</>}
             </Button>
           </>
@@ -434,9 +433,9 @@ export function DocsView() {
 
         {/* ───────────────────────── Overview ───────────────────────── */}
         <TabsContent value="overview" className="space-y-5">
-          <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+          <Card className="p-5 sm:p-6 bg-card border-border">
             <div className="flex items-start gap-3 mb-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center text-primary shrink-0">
                 <BookOpen className="size-4" />
               </div>
               <div>
@@ -484,7 +483,7 @@ export function DocsView() {
             </Card>
           </div>
 
-          <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+          <Card className="p-5 sm:p-6 bg-card border-border">
             <h3 className="font-semibold text-[15px] mb-2">Architecture in one paragraph</h3>
             <p className="text-[13.5px] text-muted-foreground leading-relaxed">
               <strong className="text-foreground">Clients</strong> (browser dashboard, the <code className="font-mono text-primary">onyx</code> CLI,
@@ -519,7 +518,7 @@ export function DocsView() {
         <TabsContent value="keys" className="space-y-5">
           <Card className="p-4 bg-primary/5 border-primary/20">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
                 <KeyRound className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -558,7 +557,7 @@ curl -X POST ${apiBase}/v1/set \\
           />
 
           {/* Per-key scopes, rate limits, expiry, allowlists */}
-          <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+          <Card className="p-5 sm:p-6 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-3">
               <ShieldCheck className="size-4 text-primary" />
               <div>
@@ -612,8 +611,8 @@ curl -X POST ${apiBase}/v1/set \\
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3 mb-4">
-              <div className="rounded-md border border-sky-300/60 bg-sky-100/40 p-3">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-sky-800 mb-1">read</div>
+              <div className="rounded-md border border-sky-400/25 bg-sky-400/10 p-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400 mb-1">read</div>
                 <p className="text-[12px] text-muted-foreground leading-relaxed">
                   <code className="font-mono">GET /v1/get/:key</code>, <code className="font-mono">/v1/list</code>,{' '}
                   <code className="font-mono">/v1/stats</code>, <code className="font-mono">/v1/logs</code>,{' '}
@@ -621,22 +620,22 @@ curl -X POST ${apiBase}/v1/set \\
                   <code className="font-mono">GET /v1/collections</code>.
                 </p>
               </div>
-              <div className="rounded-md border border-amber-300/60 bg-amber-100/40 p-3">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-amber-800 mb-1">write</div>
+              <div className="rounded-md border border-amber-400/25 bg-amber-400/10 p-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400 mb-1">write</div>
                 <p className="text-[12px] text-muted-foreground leading-relaxed">
                   <code className="font-mono">POST /v1/set</code>. Pairs naturally with{' '}
                   <code className="font-mono">read</code> for a typical app backend key.
                 </p>
               </div>
-              <div className="rounded-md border border-rose-300/60 bg-rose-100/40 p-3">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-rose-800 mb-1">delete</div>
+              <div className="rounded-md border border-red-400/25 bg-red-400/10 p-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-red-400 mb-1">delete</div>
                 <p className="text-[12px] text-muted-foreground leading-relaxed">
                   <code className="font-mono">DELETE /v1/delete/:key</code>. Issue separately so a
                   read/write key can&apos;t destroy data.
                 </p>
               </div>
-              <div className="rounded-md border border-amber-300/60 bg-amber-100/40 p-3">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-amber-800 mb-1">files</div>
+              <div className="rounded-md border border-amber-400/25 bg-amber-400/10 p-3">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400 mb-1">files</div>
                 <p className="text-[12px] text-muted-foreground leading-relaxed">
                   <code className="font-mono">/v1/files/*</code> — upload, list, metadata, link
                   mint/revoke, delete, and the public download proxy.
@@ -654,8 +653,8 @@ curl -X POST ${apiBase}/v1/set \\
               </div>
             </div>
 
-            <div className="rounded-md border border-rose-300/60 bg-rose-50 p-3 mb-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-rose-800 mb-1.5">
+            <div className="rounded-md border border-red-400/25 bg-red-500/10 p-3 mb-4">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-red-400 mb-1.5">
                 Authorize() error responses
               </div>
               <div className="text-[12px] text-muted-foreground leading-relaxed space-y-1">
@@ -683,9 +682,9 @@ curl -X PATCH ${apiBase}/api/dashboard/api-keys/abc123 \\
           </Card>
 
           {/* Self-healing note for the API key */}
-          <Card className="p-4 bg-card/40 border-border/60">
+          <Card className="p-4 bg-card border-border">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
                 <RefreshCw className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -724,20 +723,20 @@ curl -X POST ${apiBase}/v1/write/st_YOUR_WRITE_TOKEN \\
           />
 
           {/* Share token modes & options */}
-          <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+          <Card className="p-5 sm:p-6 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-3">
               <ShieldCheck className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">Share token modes & options</h3>
             </div>
             <div className="grid sm:grid-cols-3 gap-3 mb-4">
-              <div className="rounded-md border border-sky-300/60 bg-sky-100/40 p-3">
-                <Badge variant="outline" className="border-sky-300 bg-sky-100 text-sky-800 uppercase text-[10px]">Read</Badge>
+              <div className="rounded-md border border-sky-400/25 bg-sky-400/10 p-3">
+                <Badge variant="outline" className="border-sky-400/25 bg-sky-400/10 text-sky-400 uppercase text-[10px]">Read</Badge>
                 <p className="text-[12px] text-muted-foreground mt-2 leading-relaxed">
                   <code className="font-mono">GET /v1/share/:token</code>. Returns the value, type, and updatedAt. Cannot mutate. Pairs with a separate write token if you need both.
                 </p>
               </div>
-              <div className="rounded-md border border-amber-300/60 bg-amber-100/40 p-3">
-                <Badge variant="outline" className="border-amber-300 bg-amber-100 text-amber-800 uppercase text-[10px]">Write</Badge>
+              <div className="rounded-md border border-amber-400/25 bg-amber-400/10 p-3">
+                <Badge variant="outline" className="border-amber-400/25 bg-amber-400/10 text-amber-400 uppercase text-[10px]">Write</Badge>
                 <p className="text-[12px] text-muted-foreground mt-2 leading-relaxed">
                   <code className="font-mono">POST /v1/write/:token</code>. Mutate only — set / incr / append. Cannot read the value back. Use a second read token for that.
                 </p>
@@ -799,9 +798,9 @@ curl -L -o report.pdf \\
 # After 55 minutes the signature is rejected. Re-click "Get link".`}
           />
 
-          <Card className="p-4 bg-card/40 border-border/60">
+          <Card className="p-4 bg-card border-border">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
                 <Lock className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -819,7 +818,7 @@ curl -L -o report.pdf \\
           </Card>
 
           {/* ─── Session sub-section ─── */}
-          <Card className="p-5 sm:p-6 bg-card/40 border-border/60">
+          <Card className="p-5 sm:p-6 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-4">
               <Cpu className="size-4 text-primary" />
               <div>
@@ -897,7 +896,7 @@ localStorage.removeItem('cloudkv-session')`} />
         <TabsContent value="features" className="space-y-5">
           <Card className="p-4 bg-primary/5 border-primary/20">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
                 <Sparkles className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -953,7 +952,7 @@ localStorage.removeItem('cloudkv-session')`} />
             <FeatureCard
               icon={<BookOpen className="size-4" />}
               title="Docs"
-              body="This tab. A comprehensive, in-app reference covering the architecture, every key and token type, every dashboard feature, the full REST API surface, the CLI, the realtime model, and the Telegram durability story. Use it as a quick lookup while you code — copy buttons on every code block, multi-language examples, and a 'Copy for LLMs' button at the top to grab the whole spec for an AI assistant. The 'Single page' tab combines every section into one LLM-friendly document — the exact same content served at /llms.txt."
+              body="This tab. A comprehensive, in-app reference covering the architecture, every key and token type, every dashboard feature, the full REST API surface, the CLI, the realtime model, and the Telegram durability story. Use it as a quick lookup while you code — copy buttons on every code block and multi-language examples. The 'Single page' tab combines every section into one document — the same content served at /llms.txt."
             />
             <FeatureCard
               icon={<ScrollText className="size-4" />}
@@ -975,7 +974,7 @@ localStorage.removeItem('cloudkv-session')`} />
 
         {/* ───────────────────────── REST API ───────────────────────── */}
         <TabsContent value="api" className="space-y-5">
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-3">
               <Server className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">The <code className="font-mono">/v1/*</code> surface</h3>
@@ -996,7 +995,7 @@ Authorization: Bearer ${keyForCode}
           </Card>
 
           {/* Quick start in any language */}
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-3">
               <Globe className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">Quick start in any language</h3>
@@ -1239,7 +1238,7 @@ echo curl_exec($ch), "\\n";` },
           {/* API key management endpoints */}
           <div className="space-y-3">
             <h4 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground/70">API keys (dashboard)</h4>
-            <Card className="p-4 bg-card/40 border-border/60">
+            <Card className="p-4 bg-card border-border">
               <p className="text-[13px] text-muted-foreground leading-relaxed">
                 Mint, list, update, and revoke <code className="font-mono text-primary">kv_live_…</code> keys. Every key
                 carries five optional restriction fields — <code className="font-mono">scopes</code>,{' '}
@@ -1273,7 +1272,7 @@ curl -X PATCH ${apiBase}/api/dashboard/api-keys/abc123 \\
             <h4 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground/70">
               Advanced — <code className="font-mono">/api/v1/*</code>
             </h4>
-            <Card className="p-4 bg-card/40 border-border/60">
+            <Card className="p-4 bg-card border-border">
               <p className="text-[13px] text-muted-foreground leading-relaxed">
                 A Supabase-style advanced surface lives under <code className="font-mono text-primary">/api/v1/*</code>{' '}
                 (note the <code className="font-mono">/api</code> prefix, distinct from the basic{' '}
@@ -1304,7 +1303,7 @@ curl -X PATCH ${apiBase}/api/dashboard/api-keys/abc123 \\
 
         {/* ───────────────────────── CLI ───────────────────────── */}
         <TabsContent value="cli" className="space-y-5">
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-2">
               <Terminal className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">The <code className="font-mono">onyx</code> CLI</h3>
@@ -1358,7 +1357,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
           
 
 
-          <Card className="p-4 bg-card/40 border-border/60">
+          <Card className="p-4 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-2">
               <Code2 className="size-4 text-primary" />
               <h4 className="font-semibold text-[14px]">Config file</h4>
@@ -1376,7 +1375,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
 
         {/* ───────────────────────── Realtime ───────────────────────── */}
         <TabsContent value="realtime" className="space-y-5">
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-2">
               <Radio className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">Socket.io realtime</h3>
@@ -1390,7 +1389,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
             </p>
           </Card>
 
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <h4 className="font-semibold text-[14px] mb-2">Connection model</h4>
             <p className="text-[13px] text-muted-foreground leading-relaxed mb-3">
               The browser opens one Socket.io connection to the realtime service (routed through the gateway as{' '}
@@ -1415,7 +1414,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
 
           <Card className="p-4 bg-primary/5 border-primary/20">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
                 <Zap className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -1432,7 +1431,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
 
         {/* ───────────────────────── Telegram durability ───────────────────────── */}
         <TabsContent value="telegram" className="space-y-5">
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2.5 mb-2">
               <LifeBuoy className="size-4 text-primary" />
               <h3 className="font-semibold text-[15px]">Telegram IS the durable substrate</h3>
@@ -1446,7 +1445,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
           </Card>
 
           <div className="grid sm:grid-cols-2 gap-4">
-            <Card className="p-5 bg-card/40 border-border/60">
+            <Card className="p-5 bg-card border-border">
               <div className="flex items-center gap-2 mb-2">
                 <BookOpen className="size-4 text-primary" />
                 <h4 className="font-semibold text-[14px]">Mirroring model</h4>
@@ -1459,7 +1458,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
                 list.
               </p>
             </Card>
-            <Card className="p-5 bg-card/40 border-border/60">
+            <Card className="p-5 bg-card border-border">
               <div className="flex items-center gap-2 mb-2">
                 <RefreshCw className="size-4 text-primary" />
                 <h4 className="font-semibold text-[14px]">Self-healing rehydration</h4>
@@ -1472,7 +1471,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
                 key keeps working as if nothing happened.
               </p>
             </Card>
-            <Card className="p-5 bg-card/40 border-border/60">
+            <Card className="p-5 bg-card border-border">
               <div className="flex items-center gap-2 mb-2">
                 <Server className="size-4 text-primary" />
                 <h4 className="font-semibold text-[14px]">Per-account storage (V4)</h4>
@@ -1489,7 +1488,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
             </Card>
           </div>
 
-          <Card className="p-5 bg-card/40 border-border/60">
+          <Card className="p-5 bg-card border-border">
             <div className="flex items-center gap-2 mb-2">
               <Server className="size-4 text-primary" />
               <h4 className="font-semibold text-[14px]">Local Bot API server (2 GB files)</h4>
@@ -1519,7 +1518,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
 
           <Card className="p-4 bg-primary/5 border-primary/20">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
                 <Download className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -1541,7 +1540,7 @@ onyx api-keys revoke <id>                                     # revoke instantly
         <TabsContent value="roadmap" className="space-y-5">
           <Card className="p-5 bg-primary/5 border-primary/20">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/30 grid place-items-center shrink-0">
                 <Rocket className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">
@@ -1634,9 +1633,9 @@ onyx api-keys revoke <id>                                     # revoke instantly
             </div>
           </div>
 
-          <Card className="p-4 bg-card/40 border-border/60">
+          <Card className="p-4 bg-card border-border">
             <div className="flex gap-3">
-              <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
+              <div className="size-9 rounded-md bg-primary/10 border border-primary/20 grid place-items-center shrink-0">
                 <Lightbulb className="size-4 text-primary" />
               </div>
               <div className="text-sm space-y-1.5">

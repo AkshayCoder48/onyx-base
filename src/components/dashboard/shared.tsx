@@ -1,46 +1,164 @@
 'use client'
 
-import { Badge } from '@/components/ui/badge'
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   ONYXBASE shared primitives — dark database platform design system.
+
+   Conventions (follow these in every view, part 2 included):
+   • Surfaces: `.panel` (workhorse) + `.panel-sub` (inset wells / toolbars).
+   • Table headers: <Th> below — text-[11px] uppercase tracking-wider
+     zinc-500 font-medium; cells: <Td> — py-2 px-3 text-[13px].
+   • Data text: `.data-cell` / font-mono text-[13px] text-zinc-300.
+   • Type badges: <TypeBadge> — mono 10px uppercase, 10% bg + 400 text.
+   • Status: <StatusDot> — emerald / amber / red / zinc.
+   • Accent color: emerald-400/500. Destructive: red-500.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Value-type badge ──
+   string→sky, number→amber, boolean→fuchsia, array→violet, object→emerald.
+   Style: rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase
+   tracking-wide with 10% bg + 400 text of the color family. */
 const TYPE_STYLES: Record<string, string> = {
-  string: 'border-[#f2521b]/25 bg-[#f2521b]/12 text-[#d8410f]',
-  number: 'border-[#c9a227]/30 bg-[#c9a227]/14 text-[#8a6d0f]',
-  boolean: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700',
-  object: 'border-[#ef8f2a]/30 bg-[#ef8f2a]/14 text-[#b96a12]',
-  array: 'border-[#fb7185]/25 bg-[#fb7185]/14 text-[#c2415c]',
-  null: 'border-[#b1a08c]/40 bg-[#b1a08c]/16 text-[#8a7768]',
+  string: 'border-sky-400/25 bg-sky-400/10 text-sky-400',
+  number: 'border-amber-400/25 bg-amber-400/10 text-amber-400',
+  boolean: 'border-fuchsia-400/25 bg-fuchsia-400/10 text-fuchsia-400',
+  array: 'border-violet-400/25 bg-violet-400/10 text-violet-400',
+  object: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400',
+  null: 'border-zinc-500/25 bg-zinc-500/10 text-zinc-400',
 }
 
 export function TypeBadge({ type, className }: { type: string; className?: string }) {
   return (
-    <Badge
-      variant="outline"
+    <span
       className={cn(
-        'font-mono text-[10px] uppercase tracking-wide px-1.5 py-0',
-        TYPE_STYLES[type] ?? 'border-[#8a7768]/30 bg-[#8a7768]/12 text-[#5c5049]',
+        'inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide',
+        TYPE_STYLES[type] ?? 'border-zinc-500/25 bg-zinc-500/10 text-zinc-400',
         className,
       )}
     >
       {type}
-    </Badge>
+    </span>
   )
 }
 
+/* ── Status dot — healthy | degraded | offline ── */
+export type StatusLevel = 'healthy' | 'degraded' | 'unhealthy' | 'offline'
+
+const DOT_STYLES: Record<StatusLevel, string> = {
+  healthy: 'bg-emerald-500',
+  degraded: 'bg-amber-500',
+  unhealthy: 'bg-red-500',
+  offline: 'bg-zinc-600',
+}
+
+export function StatusDot({ status, className }: { status: StatusLevel; className?: string }) {
+  return (
+    <span
+      className={cn('inline-block size-2 shrink-0 rounded-full', DOT_STYLES[status] ?? 'bg-zinc-600', className)}
+      aria-label={status}
+    />
+  )
+}
+
+/* ── Empty state — icon + title + hint + optional action ── */
+export function EmptyState({
+  icon,
+  title,
+  hint,
+  action,
+  className,
+}: {
+  icon: ReactNode
+  title: string
+  hint?: string
+  action?: ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn('py-14 px-6 text-center', className)}>
+      <div className="mx-auto mb-3 grid size-10 place-items-center rounded-md border border-zinc-800 bg-zinc-900/60 text-zinc-500">
+        {icon}
+      </div>
+      <h3 className="text-sm font-medium text-zinc-200">{title}</h3>
+      {hint && <p className="mt-1 text-xs text-zinc-500">{hint}</p>}
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
+    </div>
+  )
+}
+
+/* ── Panel header — title + optional meta/actions strip inside a .panel ── */
+export function PanelHeader({
+  title,
+  meta,
+  actions,
+  className,
+}: {
+  title: ReactNode
+  meta?: ReactNode
+  actions?: ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-zinc-800 px-4 py-2.5',
+        className,
+      )}
+    >
+      <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-400">{title}</h3>
+      {meta && <div className="flex items-center gap-2 text-[11px] text-zinc-500">{meta}</div>}
+      {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+/* ── DataTable helpers ──
+   th: text-[11px] uppercase tracking-wider zinc-500 font-medium
+   td: py-2 px-3 text-[13px] */
+
+export function Th({ className, children }: { className?: string; children?: ReactNode }) {
+  return (
+    <th
+      className={cn(
+        'h-9 px-3 text-left align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500',
+        className,
+      )}
+    >
+      {children}
+    </th>
+  )
+}
+
+export function Td({ className, children }: { className?: string; children?: ReactNode }) {
+  return <td className={cn('px-3 py-2 align-middle text-[13px]', className)}>{children}</td>
+}
+
 /** Render a stored value for display, truncating long JSON. */
-export function ValuePreview({ value, type, max = 48 }: { value: unknown; type: string; max?: number }) {
+export function ValuePreview({
+  value,
+  type,
+  max = 48,
+  className,
+}: {
+  value: unknown
+  type: string
+  max?: number
+  className?: string
+}) {
   if (type === 'string') {
     const s = String(value)
-    return <span className="font-mono text-sm text-foreground/90">{truncate(s, max)}</span>
+    return <span className={cn('font-mono text-[13px] text-zinc-300', className)}>{truncate(s, max)}</span>
   }
   if (type === 'boolean') {
-    return <span className="font-mono text-sm text-emerald-700">{String(value)}</span>
+    return <span className={cn('font-mono text-[13px] text-fuchsia-400', className)}>{String(value)}</span>
   }
   if (type === 'number') {
-    return <span className="font-mono text-sm text-[#8a6d0f]">{String(value)}</span>
+    return <span className={cn('font-mono text-[13px] text-amber-400', className)}>{String(value)}</span>
   }
   const json = JSON.stringify(value)
-  return <span className="font-mono text-sm text-[#b96a12]">{truncate(json, max)}</span>
+  return <span className={cn('font-mono text-[13px] text-zinc-500', className)}>{truncate(json, max)}</span>
 }
 
 function truncate(s: string, max: number) {

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
 import { validateChunkRefs, downloadAndAssemble, deleteStagedChunks, type ChunkRef, type BotTarget } from '@/lib/chunked-upload'
-import { uploadFile, fileView, getTelegramConfig } from '@/lib/data-store'
+import { uploadFile, fileView, getTelegramConfig, awaitDurabilityGate } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
 
 export const runtime = 'nodejs'
@@ -102,8 +102,18 @@ export async function POST(req: NextRequest) {
   ).catch(() => {})
 
   if ('error' in result) {
-    return fail(result.error, 413)
+    // Honest error mapping (same policy as the single-shot route).
+    const msg = result.error
+    const status =
+      /not available|not configured|incomplete/i.test(msg) ? 503
+      : /exceeds|limit/i.test(msg) ? 413
+      : 502
+    return fail(msg, status)
   }
+
+  // Durable upload: wait (bounded) for the manifest pin carrying the new file
+  // record before reporting success.
+  const durable = await awaitDurabilityGate(user.userId, 'file.upload.chunked').catch(() => false)
 
   await logAction(
     user,
@@ -113,7 +123,7 @@ export async function POST(req: NextRequest) {
     'dashboard',
   ).catch(() => {})
 
-  return ok({ file: fileView(result.record, getPublicOrigin(req)) })
+  return ok({ file: fileView(result.record, getPublicOrigin(req)), durable })
 }
 
 function resolveBot(dbUserId: string, storageMode?: 'server' | 'custom'): BotTarget {

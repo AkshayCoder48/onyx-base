@@ -4142,6 +4142,95 @@ export function findFileById(dbUserId: string, id: string): FileRecord | undefin
   return store.files.find((f) => f.id === id && f.userId === dbUserId)
 }
 
+// ─── Cross-instance convergence for FILE operations ─────────────────────────
+//
+// The KV layer has read-your-writes via maybeRehydrateAccount (a local miss
+// blocks on a FRESH manifest pull before answering 404). Files need the exact
+// same net: on serverless, the DELETE for a file created seconds ago can land
+// on a DIFFERENT instance whose in-memory `store.files` never saw the record
+// → "File not found" 404 while the file persists forever. That WAS the
+// "delete/GET is errored but the thing stays visible" bug class.
+
+/** Find-with-rehydrate by internal id: local hit → serve; miss → FRESH
+ * rehydrate (forced — mutations deserve the real durable tip, not the
+ * micro-cache) → retry → one bounded second pass for cold-boot races. */
+export async function findFileByIdWithRehydrate(
+  dbUserId: string,
+  publicUserId: string,
+  id: string,
+): Promise<FileRecord | undefined> {
+  const local = findFileById(dbUserId, id)
+  if (local) return local
+  const rehydrated = await maybeRehydrateAccount(publicUserId, { fresh: true, force: true }).catch(() => false)
+  if (rehydrated) {
+    const retry = findFileById(dbUserId, id)
+    if (retry) return retry
+  }
+  // Cold-boot hydration race: the engine may still be restoring segments
+  // when the first lookup ran. One short beat + final check.
+  await new Promise((r) => setTimeout(r, 350))
+  return findFileById(dbUserId, id)
+}
+
+/** Delete-with-rehydrate: the delete only counts when the record is actually
+ * removed from the converged view. Returns the removed record or null. */
+export async function deleteFileRecordWithRehydrate(
+  dbUserId: string,
+  publicUserId: string,
+  id: string,
+): Promise<FileRecord | null> {
+  let removed = deleteFileRecord(dbUserId, id)
+  if (removed) return removed
+  const rehydrated = await maybeRehydrateAccount(publicUserId, { fresh: true, force: true }).catch(() => false)
+  if (rehydrated) {
+    removed = deleteFileRecord(dbUserId, id)
+    if (removed) return removed
+  }
+  await new Promise((r) => setTimeout(r, 350))
+  return deleteFileRecord(dbUserId, id)
+}
+
+/**
+ * Best-effort convergence of EVERY account (bounded, ~50 manifests): pull the
+ * fresh account index and rehydrate only the accounts whose pinned manifest
+ * rev moved vs. what this instance already holds. Used by cross-account
+ * lookups (admin file routes, public /f/<fileId> misses) where a record
+ * written seconds ago on another instance must resolve here too.
+ *
+ * Returns true when at least one account was actually rehydrated.
+ */
+export async function rehydrateAllAccountsBestEffort(): Promise<boolean> {
+  let any = false
+  try {
+    const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh: true })
+    if (!idx) return false
+    let budget = 50
+    for (const entry of Object.values(idx.accounts)) {
+      if (budget-- <= 0) break
+      const pubId = entry.userId
+      if (entry.messageId && entry.messageId === lastDurableRev.get(pubId)) continue
+      const r = await rehydrateAccountFromTelegram(pubId, idx).catch(() => null)
+      if (r && r.attempted && !r.error) any = true
+    }
+  } catch {
+    /* best-effort */
+  }
+  return any
+}
+
+/**
+ * Find-with-rehydrate by PUBLIC file id (the /f/<fileId> proxy route — no
+ * authenticated user context available). On a miss, converge all accounts
+ * (bounded) before giving up — the permanent link of a file uploaded seconds
+ * ago must not 404 on a cold instance while the manifest converges.
+ */
+export async function findFileByPublicIdFresh(fileId: string): Promise<FileRecord | undefined> {
+  const local = findFileByPublicId(fileId)
+  if (local) return local
+  await rehydrateAllAccountsBestEffort()
+  return findFileByPublicId(fileId)
+}
+
 /**
  * Delete a file: remove the Telegram message (best-effort) and drop the local
  * record. Returns the removed record, or null if not found / not owned.

@@ -1,15 +1,21 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, getPublicOrigin } from '@/lib/auth'
 import {
-  findFileById,
-  deleteFileRecord,
+  findFileByIdWithRehydrate,
+  deleteFileRecordWithRehydrate,
+  awaitDurabilityGate,
   fileView,
 } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
 
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
-/** GET /v1/files/[id] — fetch one file's metadata (owner only). */
+/** GET /v1/files/[id] — fetch one file's metadata (owner only).
+ *
+ * Converged: a local miss pulls the FRESH account manifest before a 404, so
+ * recently-uploaded files resolve from every serverless instance.
+ */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
@@ -19,13 +25,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!z.ok) return authorizeFailResponse(z)
 
   const { id } = await params
-  const file = findFileById(user.dbUserId, id)
+  const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
   return ok({ file: fileView(file, getPublicOrigin(req)) })
 }
 
-/** DELETE /v1/files/[id] — permanently delete a file (DB + Telegram message). */
+/** DELETE /v1/files/[id] — permanently delete a file (DB + Telegram message).
+ *
+ * Converged + durable: rehydrate-on-miss before 404ing, and the account
+ * manifest pin lands before success is reported.
+ */
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
@@ -35,9 +45,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!z.ok) return authorizeFailResponse(z)
 
   const { id } = await params
-  const removed = deleteFileRecord(user.dbUserId, id)
+  const removed = await deleteFileRecordWithRehydrate(user.dbUserId, user.userId, id)
   if (!removed) return fail('File not found.', 404)
 
+  const durable = await awaitDurabilityGate(user.userId, 'file.delete').catch(() => false)
   await logAction(user, 'file.delete', undefined, removed.fileName, 'api')
-  return ok({ deleted: true, id })
+  return ok({ deleted: true, id, durable })
 }

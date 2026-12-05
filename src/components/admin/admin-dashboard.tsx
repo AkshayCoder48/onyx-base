@@ -294,11 +294,11 @@ export function AdminDashboard() {
       {/* Not sticky — the parent is h-dvh + overflow-hidden, so the header
           is just a normal flex item at the top. main scrolls below it. */}
       <header className="shrink-0 z-40 px-3 sm:px-4 pt-3">
-        <div className="glass rounded-3xl">
+        <div className="panel">
         <div className="mx-auto max-w-[1400px] px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3 h-14">
-            <div className="size-8 rounded-2xl bg-gradient-to-br from-[#f2521b] via-[#ef8f2a] to-[#d8410f] grid place-items-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_14px_-6px_rgba(242,82,27,0.6)]">
-              <svg viewBox="0 0 24 24" fill="none" className="size-4 text-white" aria-hidden="true">
+            <div className="size-8 rounded-md border border-emerald-400/30 bg-emerald-400/10 grid place-items-center">
+              <svg viewBox="0 0 24 24" fill="none" className="size-4 text-emerald-400" aria-hidden="true">
                 <circle cx="12" cy="12" r="4.4" fill="currentColor" />
                 <g stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                   <line x1="12" y1="2.2" x2="12" y2="4.6" /><line x1="12" y1="19.4" x2="12" y2="21.8" />
@@ -323,7 +323,7 @@ export function AdminDashboard() {
             </div>
 
             <div className="ml-auto flex items-center gap-2">
-              <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/50 border border-white/60 text-[11px] text-muted-foreground font-mono">
+              <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-zinc-800 bg-[#101013] text-[11px] text-muted-foreground font-mono">
                 <span className="size-1.5 rounded-full bg-primary pulse-dot" />
                 admin session · {user?.userId}
               </div>
@@ -360,7 +360,7 @@ export function AdminDashboard() {
         </div>
 
         {/* Tab nav */}
-        <div className="border-t border-white/50 bg-white/25 backdrop-blur-sm rounded-b-3xl">
+        <div className="border-t border-zinc-800 bg-[#0b0b0e] rounded-b-md">
           <div className="mx-auto max-w-[1400px] px-4 sm:px-6 lg:px-8">
             <nav className="flex items-center gap-1 h-11 overflow-x-auto">
               <TabButton
@@ -421,7 +421,7 @@ export function AdminDashboard() {
       </main>
 
       <footer className="mt-auto px-3 sm:px-4 pb-3">
-        <div className="glass-soft rounded-2xl mx-auto max-w-[1400px] px-4 h-11 flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="panel-sub mx-auto max-w-[1400px] px-4 h-11 flex items-center justify-between text-[11px] text-muted-foreground">
           <div className="flex items-center gap-3">
             <span className="font-display font-semibold text-foreground/70">Onyx Base · Admin</span>
             <span className="hidden sm:inline">·</span>
@@ -452,7 +452,7 @@ function StatPill({
 }) {
   return (
     <div
-      className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/50 border border-white/60 text-[11px]"
+      className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-zinc-800 bg-[#101013] text-[11px]"
       title={label}
     >
       <Icon className="size-3 text-primary" />
@@ -479,10 +479,10 @@ function TabButton({
     <button
       onClick={onClick}
       className={cn(
-        'flex items-center gap-1.5 px-3 h-9 rounded-xl text-sm font-medium transition-all whitespace-nowrap',
+        'flex items-center gap-1.5 px-3 h-9 rounded-md text-sm font-medium transition-all whitespace-nowrap',
         active
-          ? 'bg-gradient-to-b from-[#f2521b] to-[#d8410f] text-white shadow-[0_6px_16px_-6px_rgba(242,82,27,0.5)]'
-          : 'text-muted-foreground hover:text-foreground hover:bg-white/60',
+          ? 'bg-emerald-500 text-emerald-950 hover:bg-emerald-400'
+          : 'text-muted-foreground hover:text-foreground hover:bg-zinc-800/60',
       )}
     >
       <Icon className="size-3.5" />
@@ -598,7 +598,7 @@ function UsersList({ onSelectUser }: { onSelectUser: (id: string) => void }) {
                   >
                     <TableCell className="py-2.5">
                       <div className="flex items-center gap-2.5">
-                        <div className="size-8 rounded-md bg-gradient-to-br from-primary/30 to-primary/10 border border-primary/20 flex items-center justify-center text-[11px] font-mono text-primary shrink-0">
+                        <div className="size-8 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-[11px] font-mono text-primary shrink-0">
                           {(u.name ?? u.userId).slice(0, 2).toUpperCase()}
                         </div>
                         <div className="min-w-0">
@@ -723,7 +723,7 @@ function UserDetail({ userId, onBack }: { userId: string; onBack: () => void }) 
       {/* User profile header */}
       <Card className="p-5 mb-6 bg-card/40 border-border/60">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-          <div className="size-14 rounded-lg bg-gradient-to-br from-primary/30 to-primary/10 border border-primary/20 flex items-center justify-center text-lg font-mono font-semibold text-primary shrink-0">
+          <div className="size-14 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-lg font-mono font-semibold text-primary shrink-0">
             {(u.name ?? u.userId).slice(0, 2).toUpperCase()}
           </div>
           <div className="flex-1 min-w-0">
@@ -941,14 +941,14 @@ function ValueCell({ value, type, expanded }: { value: unknown; type: string; ex
     return <span className="font-mono text-sm text-foreground/90">{display}</span>
   }
   if (type === 'boolean') {
-    return <span className="font-mono text-sm text-amber-700">{String(value)}</span>
+    return <span className="font-mono text-sm text-fuchsia-400">{String(value)}</span>
   }
   if (type === 'number') {
-    return <span className="font-mono text-sm text-sky-700">{String(value)}</span>
+    return <span className="font-mono text-sm text-amber-400">{String(value)}</span>
   }
   const json = JSON.stringify(value)
   const display = expanded || json.length <= 80 ? json : json.slice(0, 80) + '…'
-  return <span className="font-mono text-sm text-rose-700/90">{display}</span>
+  return <span className="font-mono text-sm text-zinc-500">{display}</span>
 }
 
 function formatExpanded(value: unknown, type: string): string {
@@ -1065,11 +1065,11 @@ function ApiKeysTable({ apiKeys }: { apiKeys: AdminApiKeyView[] }) {
               </TableCell>
               <TableCell className="py-2.5 text-right">
                 {k.revoked ? (
-                  <Badge variant="outline" className="bg-red-500/10 text-red-600 border-red-500/30 font-mono text-[10px]">
+                  <Badge variant="outline" className="bg-red-500/10 text-red-400 border-red-500/30 font-mono text-[10px]">
                     revoked
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-mono text-[10px]">
+                  <Badge variant="outline" className="bg-emerald-500/10 text-emerald-400 border-emerald-500/30 font-mono text-[10px]">
                     active
                   </Badge>
                 )}
@@ -1368,7 +1368,7 @@ function AdminFileRow({
 
       {/* Inline link display */}
       {state.status === 'error' && (
-        <div className="mt-3 flex items-start gap-2 rounded-md border border-red-300/50 bg-red-50 p-2.5 text-xs text-red-700">
+        <div className="mt-3 flex items-start gap-2 rounded-md border border-red-400/30 bg-red-500/10 p-2.5 text-xs text-red-400">
           <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
           <div className="flex-1">
             <p>{state.message}</p>
@@ -1393,7 +1393,7 @@ function AdminFileRow({
               className="h-9 px-3 shrink-0"
               title="Copy link"
             >
-              {copied ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+              {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
             </Button>
             <a href={state.url} target="_blank" rel="noreferrer" className="shrink-0">
               <Button size="sm" variant="outline" className="h-9 px-3" title="Open in new tab">
@@ -1407,7 +1407,7 @@ function AdminFileRow({
                 'flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-mono',
                 secondsLeft > 0
                   ? 'border-primary/30 bg-primary/5 text-foreground/80'
-                  : 'border-red-300/50 bg-red-50 text-red-700',
+                  : 'border-red-400/30 bg-red-500/10 text-red-400',
               )}
             >
               {secondsLeft > 0 ? (
@@ -1436,7 +1436,7 @@ function AdminFileRow({
                 size="sm"
                 variant="outline"
                 onClick={revokeLink}
-                className="h-7 text-[11px] text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                className="h-7 text-[11px] text-red-400 hover:text-red-300 hover:bg-red-500/10 border-red-400/30"
                 title="Drop the cached URL from the server"
               >
                 <Trash2 className="size-3 mr-1" /> Revoke
@@ -1600,23 +1600,23 @@ function AdminsView() {
                     {k.revoked ? (
                       <ShieldAlert className="size-4 text-red-500" />
                     ) : (
-                      <ShieldCheck className="size-4 text-red-600" />
+                      <ShieldCheck className="size-4 text-red-400" />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-medium">{k.label}</span>
                       {k.isBootstrap && (
-                        <Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 hover:bg-amber-500/15 font-mono text-[10px] uppercase">
+                        <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 hover:bg-amber-500/15 font-mono text-[10px] uppercase">
                           bootstrap
                         </Badge>
                       )}
                       {k.revoked ? (
-                        <Badge variant="outline" className="bg-red-500/10 text-red-600 border-red-500/30 font-mono text-[10px]">
+                        <Badge variant="outline" className="bg-red-500/10 text-red-400 border-red-500/30 font-mono text-[10px]">
                           revoked
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-mono text-[10px]">
+                        <Badge variant="outline" className="bg-emerald-500/10 text-emerald-400 border-emerald-500/30 font-mono text-[10px]">
                           active
                         </Badge>
                       )}
@@ -1641,7 +1641,7 @@ function AdminsView() {
                         size="sm"
                         variant="outline"
                         onClick={() => setRevokeTarget(k)}
-                        className="h-8 text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                        className="h-8 text-red-400 hover:text-red-300 hover:bg-red-500/10 border-red-400/30"
                       >
                         <Trash2 className="size-3.5" /> Revoke
                       </Button>
@@ -1670,7 +1670,7 @@ function AdminsView() {
           </DialogHeader>
           {promotedResult && (
             <div className="space-y-3">
-              <div className="flex items-start gap-2 rounded-md border border-amber-300/50 bg-amber-50 p-3 text-xs text-amber-800">
+              <div className="flex items-start gap-2 rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-400">
                 <AlertCircle className="size-4 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold">This key grants FULL admin access.</p>
@@ -1696,7 +1696,7 @@ function AdminsView() {
                     onClick={copyNewKey}
                     className="h-9 px-3 shrink-0"
                   >
-                    {copiedNewKey ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+                    {copiedNewKey ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
                   </Button>
                 </div>
               </div>
@@ -1729,7 +1729,7 @@ function AdminsView() {
             <AlertDialogAction
               onClick={() => revokeTarget && revokeMutation.mutate(revokeTarget.id)}
               disabled={revokeMutation.isPending}
-              className="bg-red-600 hover:bg-red-700 text-white"
+              className="bg-red-500 hover:bg-red-600 text-white"
             >
               {revokeMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
               Revoke admin key
@@ -1867,11 +1867,11 @@ function StorageTab() {
                       Legacy V6 Chat
                     </Badge>
                   ) : v4Mode ? (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/15 font-mono text-[10px] uppercase tracking-wider">
+                    <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/15 font-mono text-[10px] uppercase tracking-wider">
                       V4 Per-Account
                     </Badge>
                   ) : (
-                    <Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 hover:bg-amber-500/15 font-mono text-[10px] uppercase tracking-wider">
+                    <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 hover:bg-amber-500/15 font-mono text-[10px] uppercase tracking-wider">
                       V3 Full-State
                     </Badge>
                   )}
@@ -1885,7 +1885,7 @@ function StorageTab() {
             <div className="shrink-0">
               {v4Mode ? (
                 <p className="text-[11px] text-muted-foreground italic flex items-center gap-1.5">
-                  <Check className="size-3.5 text-emerald-600" />
+                  <Check className="size-3.5 text-emerald-400" />
                   Already on per-account storage
                 </p>
               ) : (
@@ -1968,7 +1968,7 @@ function StorageTab() {
                             className={cn(
                               'size-8 rounded-md flex items-center justify-center text-[11px] font-mono shrink-0 border',
                               a.isSystem
-                                ? 'bg-amber-500/10 border-amber-500/20 text-amber-700'
+                                ? 'bg-amber-500/10 border-amber-500/20 text-amber-400'
                                 : 'bg-primary/10 border-primary/20 text-primary',
                             )}
                           >
@@ -2000,7 +2000,7 @@ function StorageTab() {
                               {a.isSystem && (
                                 <Badge
                                   variant="outline"
-                                  className="bg-amber-500/10 text-amber-700 border-amber-500/30 font-mono text-[10px] uppercase"
+                                  className="bg-amber-500/10 text-amber-400 border-amber-500/30 font-mono text-[10px] uppercase"
                                 >
                                   System
                                 </Badge>

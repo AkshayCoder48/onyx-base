@@ -1,49 +1,146 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Settings as SettingsIcon,
-  Copy,
-  Terminal,
   CheckCircle2,
+  Copy,
   LogOut,
-  User,
-  AlertTriangle,
+  Loader2,
+  Lock,
   MessageCircle,
   Save,
-  Loader2,
   ShieldCheck,
+  Terminal,
   Trash2,
-  Lock,
+  User,
 } from 'lucide-react'
 import { useApi, type StatsView } from '@/lib/api'
-import { useOnyxBase } from '@/lib/store'
-import { Card } from '@/components/ui/card'
+import { useOnyxBase, type SettingsTab } from '@/lib/store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { PageHeader } from './shell'
-import { maskKey, formatBytes } from './shared'
+import { PanelHeader, formatBytes, maskKey, StatusDot } from './shared'
+import { AccessTab } from './settings-access'
+import { IntegrationsTab } from './settings-integrations'
+import { DiagnosticsTab } from './settings-diagnostics'
 import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SETTINGS — four internal tabs driven by the store's settingsTab
+   (General | Access | Integrations | Diagnostics). The nav items in the
+   sidebar set the tab; the shell renders this single view.
+     General      → account, session key, Telegram storage backend, app status
+     Access       → share tokens + API keys link
+     Integrations → email automation (the MCPEmail engine)
+     Diagnostics  → health + durable queue (the old system panel)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'general', label: 'General' },
+  { id: 'access', label: 'Access' },
+  { id: 'integrations', label: 'Integrations' },
+  { id: 'diagnostics', label: 'Diagnostics' },
+]
+
+export function SettingsView() {
+  const tab = useOnyxBase((s) => s.settingsTab)
+  const setTab = useOnyxBase((s) => s.setSettingsTab)
+
+  return (
+    <div>
+      <PageTitle tab={tab} />
+
+      {/* ── Tab strip ── */}
+      <div className="mb-3 flex items-center gap-1 rounded-md border border-zinc-800 bg-[#0c0c0f] p-1">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={cn(
+              'h-7 flex-1 rounded-[4px] px-3 text-[12px] font-medium transition-colors sm:flex-none',
+              tab === t.id
+                ? 'bg-zinc-800 text-zinc-100'
+                : 'text-zinc-500 hover:text-zinc-300',
+            )}
+            aria-current={tab === t.id ? 'page' : undefined}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* ── Tab content (plain 150ms fade on switch) ── */}
+      <div key={tab} className="view-fade">
+        {tab === 'general' && <GeneralTab />}
+        {tab === 'access' && <AccessTab />}
+        {tab === 'integrations' && <IntegrationsTab />}
+        {tab === 'diagnostics' && <DiagnosticsTab />}
+      </div>
+    </div>
+  )
+}
+
+function PageTitle({ tab }: { tab: SettingsTab }) {
+  const titles: Record<SettingsTab, { title: string; description: string }> = {
+    general: {
+      title: 'Settings · General',
+      description: 'Account details, session key, the Telegram storage backend, and service status.',
+    },
+    access: {
+      title: 'Settings · Access',
+      description: 'Scoped public share tokens for embedding single keys in public HTML — plus API key management.',
+    },
+    integrations: {
+      title: 'Settings · Integrations',
+      description: 'Privacy-first email automation — your MCPEmail key, your Telegram channel, your rules.',
+    },
+    diagnostics: {
+      title: 'Settings · Diagnostics',
+      description: 'System health, pending durable writes, failed operations, and sync status.',
+    },
+  }
+  const t = titles[tab]
+  return (
+    <div className="mb-4">
+      <h2 className="text-lg font-semibold tracking-tight text-zinc-100">{t.title}</h2>
+      <p className="mt-0.5 text-sm text-zinc-500">{t.description}</p>
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GENERAL tab
+   ═══════════════════════════════════════════════════════════════════════════ */
 
 interface TelegramStatus {
   ok: boolean
   botName?: string | null
-  chatId: string
+  chatId?: string | null
   chatType?: string | null
   error?: string | null
 }
 
 interface StatusResponse {
   telegram: TelegramStatus
-  customConfig: { chatId: string; label: string | null; hasCustomBotToken: boolean; updatedAt: string } | null
-  envChatId: string
+  customConfig: {
+    chatId: string
+    label: string | null
+    hasCustomBotToken: boolean
+    botApiBaseUrl: string | null
+    updatedAt: string
+  } | null
+  envChatIdMasked: string
+  envChatIdConfigured: boolean
   envBotConfigured: boolean
+  botApiBackend: string
+  usingLocalBotApi: boolean
+  maxFileUploadBytes: number
+  envBotApiUrl: string
 }
 
-export function SettingsView() {
+function GeneralTab() {
   const api = useApi()
   const qc = useQueryClient()
   const user = useOnyxBase((s) => s.user)
@@ -61,12 +158,17 @@ export function SettingsView() {
   })
   const telegram = statusData?.telegram
   const customConfig = statusData?.customConfig
-  const envChatId = statusData?.envChatId
 
   async function copyKey() {
     if (!apiKey) return
     await navigator.clipboard.writeText(apiKey)
     toast.success('API key copied')
+  }
+
+  async function copyUserId() {
+    if (!user?.userId) return
+    await navigator.clipboard.writeText(user.userId)
+    toast.success('User ID copied')
   }
 
   function logout() {
@@ -75,109 +177,134 @@ export function SettingsView() {
   }
 
   return (
-    <div>
-      <PageHeader title="Settings" description="Account details, storage backend, Telegram config, and CLI setup." />
+    <div className="max-w-3xl space-y-3">
+      {/* ── Account ── */}
+      <div className="panel">
+        <PanelHeader
+          title={
+            <span className="flex items-center gap-2">
+              <User className="size-3.5 text-zinc-500" /> Account
+            </span>
+          }
+          meta={<span className="font-mono">{user?.plan ?? 'unlimited'}</span>}
+        />
+        <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
+          <Field
+            label="User ID"
+            value={
+              <button onClick={() => void copyUserId()} className="group inline-flex items-center gap-1.5" title="Copy user ID">
+                <code className="font-mono text-[12px] text-zinc-300">{user?.userId ?? '—'}</code>
+                <Copy className="size-3 text-zinc-600 group-hover:text-emerald-400" />
+              </button>
+            }
+          />
+          <Field label="Name" value={<span className="text-[13px] text-zinc-200">{user?.name || '—'}</span>} />
+          <Field label="Plan" value={<span className="font-mono text-[12px] text-emerald-400">unlimited · free</span>} />
+          <Field
+            label="Member since"
+            value={<span className="font-mono text-[12px] text-zinc-300">{user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</span>}
+          />
+        </div>
+      </div>
 
-      <div className="space-y-4 max-w-3xl">
-        {/* Account */}
-        <Card className="p-5 bg-card/40 border-border/60">
-          <div className="flex items-center gap-2 mb-4">
-            <User className="size-4 text-primary" />
-            <h3 className="text-sm font-medium">Account</h3>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <Field label="User ID" value={<code className="font-mono">{user?.userId}</code>} />
-            <Field label="Name" value={user?.name || '—'} />
-            <Field label="Plan" value={<Badge variant="outline" className="font-mono text-[10px] border-primary/30 text-primary">Unlimited &amp; free</Badge>} />
-            <Field label="Member since" value={<span className="font-mono text-xs">{user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</span>} />
-          </div>
-        </Card>
-
-        {/* Current API key */}
-        <Card className="p-5 bg-card/40 border-border/60">
-          <div className="flex items-center gap-2 mb-4">
-            <SettingsIcon className="size-4 text-primary" />
-            <h3 className="text-sm font-medium">Current session key</h3>
-          </div>
+      {/* ── Session key ── */}
+      <div className="panel">
+        <PanelHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Terminal className="size-3.5 text-zinc-500" /> Session key
+            </span>
+          }
+          meta={<span className="font-mono">{user?.apiKeyName ?? 'session'}</span>}
+        />
+        <div className="px-4 py-3">
           <div className="flex items-center gap-2">
-            <code className="flex-1 font-mono text-sm text-primary/90 bg-background/60 rounded-md px-3 py-2 border border-border/40 break-all">
+            <code className="min-w-0 flex-1 break-all rounded-md border border-zinc-800 bg-[#0c0c0f] px-3 py-2 font-mono text-[12px] text-zinc-300">
               {maskKey(apiKey ?? '')}
             </code>
-            <Button variant="outline" size="sm" onClick={copyKey}>
+            <Button variant="outline" size="sm" onClick={() => void copyKey()} className="h-8 shrink-0 border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40">
               <Copy className="size-3.5" /> Copy
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground/70 mt-2">
-            This is the key used to authenticate this dashboard session. Manage all keys in the API Keys tab.
+          <p className="mt-2 text-[11px] text-zinc-600">
+            This is the key used to authenticate this dashboard session. Manage all keys in the Developer → API Keys
+            view.
           </p>
-        </Card>
+        </div>
+      </div>
 
-        {/* Storage backend + Telegram status */}
-        <Card className="p-5 bg-card/40 border-border/60">
-          <div className="flex items-center gap-2 mb-4">
-            <CheckCircle2 className="size-4 text-primary" />
-            <h3 className="text-sm font-medium">Storage backend</h3>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <Field label="Engine" value={<code className="font-mono text-xs">Telegram</code>} />
-            <Field label="Records" value={<span className="font-mono">{stats?.records ?? '—'}</span>} />
-            <Field label="Collections" value={<span className="font-mono">{stats?.collections ?? '—'}</span>} />
-            <Field label="Indexed size" value={<span className="font-mono">{stats ? formatBytes(stats.storageBytes) : '—'}</span>} />
-          </div>
-          <div className="mt-4 rounded-md border border-border/40 bg-background/40 p-3">
-            <div className="flex items-center gap-2 mb-1.5">
-              {telegram?.ok ? (
-                <CheckCircle2 className="size-3.5 text-primary" />
-              ) : (
-                <AlertTriangle className="size-3.5 text-amber-400" />
-              )}
-              <span className="text-xs font-medium">
-                Telegram {telegram?.ok ? 'connected' : 'not reachable'}
+      {/* ── Storage backend + Telegram ping ── */}
+      <div className="panel">
+        <PanelHeader
+          title={
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="size-3.5 text-zinc-500" /> Storage backend
+            </span>
+          }
+          meta={
+            telegram ? (
+              <span className="flex items-center gap-1.5">
+                <StatusDot status={telegram.ok ? 'healthy' : 'degraded'} />
+                <span className="font-mono text-[11px]">{telegram.ok ? 'connected' : 'unreachable'}</span>
+                {telegram.botName && <span className="font-mono text-[10px] text-zinc-500">@{telegram.botName}</span>}
               </span>
-              {telegram?.botName && (
-                <Badge variant="outline" className="font-mono text-[10px] ml-auto border-primary/30 text-primary">
-                  @{telegram.botName}
-                </Badge>
-              )}
-            </div>
-            {telegram?.ok ? (
-              <p className="text-[11px] text-muted-foreground/80">
-                Chat <code className="font-mono">{telegram.chatId}</code> ({telegram.chatType}) reachable. Every write mirrors a structured backup message.
-              </p>
             ) : (
-              <div className="text-[11px] text-muted-foreground/80 space-y-1.5">
-                <p>
-                  Bot can&apos;t reach chat <code className="font-mono">{telegram?.chatId ?? '—'}</code>
-                  {telegram?.error ? `: ${telegram.error}` : '.'}
-                </p>
-                <p className="text-stone-600">
-                  Use the &quot;Telegram chat ID&quot; section below to set your own chat ID, or ask the bot admin to add the bot to your channel.
-                </p>
-              </div>
-            )}
-          </div>
-        </Card>
-
-        {/* Telegram chat ID + bot token config — the new feature */}
-        <TelegramChatIdCard
-          customConfig={customConfig ?? null}
-          envChatId={envChatId ?? ''}
-          envBotConfigured={statusData?.envBotConfigured ?? false}
-          telegramOk={telegram?.ok ?? false}
-          onSaved={() => {
-            refetchStatus()
-            qc.invalidateQueries({ queryKey: ['telegram-status'] })
-          }}
+              <span className="font-mono text-[11px] text-zinc-600">checking…</span>
+            )
+          }
         />
+        <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
+          <Field label="Engine" value={<span className="font-mono text-[12px] text-zinc-300">Telegram (LSM v7)</span>} />
+          <Field label="Bot API backend" value={<span className="font-mono text-[12px] text-zinc-300">{statusData?.botApiBackend ?? '—'}</span>} />
+          <Field label="Records" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats?.records ?? '—'}</span>} />
+          <Field label="Collections" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats?.collections ?? '—'}</span>} />
+          <Field label="Indexed size" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats ? formatBytes(stats.storageBytes) : '—'}</span>} />
+          <Field label="Upload limit" value={<span className="font-mono text-[12px] tabular text-zinc-300">{statusData ? formatBytes(statusData.maxFileUploadBytes) : '—'}</span>} />
+        </div>
+        <div className="border-t border-zinc-800/60 px-4 py-3">
+          {telegram?.ok ? (
+            <p className="font-mono text-[11px] leading-relaxed text-zinc-500">
+              Chat <code className="text-zinc-300">{telegram.chatId ?? '—'}</code> ({telegram.chatType ?? '—'}) reachable
+              via {statusData?.botApiBackend ?? 'cloud Bot API'}. Every write mirrors a structured backup message.
+            </p>
+          ) : (
+            <div className="space-y-1.5 font-mono text-[11px] leading-relaxed text-zinc-500">
+              <p className="text-amber-400">
+                Bot can&apos;t reach chat <span className="text-zinc-300">{telegram?.chatId ?? '—'}</span>
+                {telegram?.error ? `: ${telegram.error}` : '.'}
+              </p>
+              <p>Set your own chat ID in the Telegram config below, or ask the bot admin to add the bot to your channel.</p>
+            </div>
+          )}
+        </div>
+      </div>
 
-        {/* CLI setup */}
-        <Card className="p-5 bg-card/40 border-border/60">
-          <div className="flex items-center gap-2 mb-4">
-            <Terminal className="size-4 text-primary" />
-            <h3 className="text-sm font-medium">CLI setup</h3>
-          </div>
-          <p className="text-xs text-muted-foreground mb-3">Install the CLI and log in from your terminal:</p>
-          <pre className="font-mono text-[12px] leading-relaxed text-primary/90 bg-background/60 rounded-md p-3 border border-border/40 overflow-x-auto">
+      {/* ── Telegram config (custom chat ID / bot token / local Bot API URL) ── */}
+      <TelegramConfigCard
+        customConfig={customConfig ?? null}
+        envChatIdMasked={statusData?.envChatIdMasked ?? ''}
+        envBotConfigured={statusData?.envBotConfigured ?? false}
+        envBotApiUrl={statusData?.envBotApiUrl ?? ''}
+        usingLocalBotApi={statusData?.usingLocalBotApi ?? false}
+        telegramOk={telegram?.ok ?? false}
+        onSaved={() => {
+          void refetchStatus()
+          qc.invalidateQueries({ queryKey: ['telegram-status'] })
+        }}
+      />
+
+      {/* ── CLI setup ── */}
+      <div className="panel">
+        <PanelHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Terminal className="size-3.5 text-zinc-500" /> CLI setup
+            </span>
+          }
+        />
+        <div className="px-4 py-3">
+          <p className="mb-2 text-[11px] text-zinc-500">Install the CLI and log in from your terminal:</p>
+          <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-[#0c0c0f] p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
 {`# install
 $ npm i -g onyx-base
 
@@ -190,88 +317,129 @@ $ onyx get coins
 $ onyx list
 $ onyx export`}
           </pre>
-          <p className="text-[11px] text-muted-foreground/70 mt-2">
-            Your API key authenticates both the dashboard and the CLI. Copy it from the &quot;Current session key&quot; section above.
+          <p className="mt-2 text-[11px] text-zinc-600">
+            Your API key authenticates both the dashboard and the CLI. Copy it from the session key panel above.
           </p>
-        </Card>
+        </div>
+      </div>
 
-        {/* Danger zone */}
-        <Card className="p-5 bg-red-500/5 border-red-400/20">
-          <h3 className="text-sm font-medium text-red-700 mb-1">Session</h3>
-          <p className="text-xs text-red-600/80 mb-3">Sign out of this dashboard. Your data and API keys are not affected.</p>
-          <Button variant="outline" size="sm" onClick={logout} className="border-red-300 text-red-700 hover:bg-red-500/10">
-            <LogOut className="size-4" /> Sign out
+      {/* ── Session (sign out) ── */}
+      <div className="panel border-red-400/20">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[13px] font-medium text-red-400">Sign out</h3>
+            <p className="mt-0.5 text-[11px] text-zinc-500">
+              Sign out of this dashboard. Your data and API keys are not affected.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={logout}
+            className="h-8 border-red-400/30 bg-transparent text-red-400 hover:bg-red-500/10"
+          >
+            <LogOut className="size-3.5" /> Sign out
           </Button>
-        </Card>
+        </div>
       </div>
     </div>
   )
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Telegram chat ID card — lets the user set their OWN chat ID without ever
-// touching the bot token (which stays server-side). The bot token is the
-// secret; the chat ID is just a destination.
-// ─────────────────────────────────────────────────────────────────────────────
+function Field({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="panel-sub px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</div>
+      <div className="mt-1">{value}</div>
+    </div>
+  )
+}
 
-function TelegramChatIdCard({
+/* ─────────────────────────────────────────────────────────────────────────────
+   Telegram config card — lets the user set their OWN chat ID (and optional
+   own bot token / local Bot API server URL) without ever seeing the stored
+   secret again. PUT /api/dashboard/telegram-config with live validation;
+   DELETE reverts to server defaults. The bot token is the secret; the chat ID
+   is just a destination. The raw chat ID is never returned by the API (only
+   masked), so the input starts EMPTY and is sent only when the user types one.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+function TelegramConfigCard({
   customConfig,
-  envChatId,
+  envChatIdMasked,
   envBotConfigured,
+  envBotApiUrl,
+  usingLocalBotApi,
   telegramOk,
   onSaved,
 }: {
-  customConfig: { chatId: string; label: string | null; hasCustomBotToken: boolean; updatedAt: string } | null
-  envChatId: string
+  customConfig: {
+    chatId: string
+    label: string | null
+    hasCustomBotToken: boolean
+    botApiBaseUrl: string | null
+    updatedAt: string
+  } | null
+  envChatIdMasked: string
   envBotConfigured: boolean
+  envBotApiUrl: string
+  usingLocalBotApi: boolean
   telegramOk: boolean
   onSaved: () => void
 }) {
   const api = useApi()
-  const [chatId, setChatId] = useState(customConfig?.chatId ?? '')
+  const [chatId, setChatId] = useState('')
   const [label, setLabel] = useState(customConfig?.label ?? '')
   const [botToken, setBotToken] = useState('')
+  const [botApiUrl, setBotApiUrl] = useState(customConfig?.botApiBaseUrl ?? '')
   const [showBotToken, setShowBotToken] = useState(false)
   const [saving, setSaving] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearingToken, setClearingToken] = useState(false)
   const hasCustomBotToken = customConfig?.hasCustomBotToken ?? false
 
-  // Sync local state when the server data loads/changes — using React's
-  // documented "adjust state during render" pattern (no effect → no
-  // cascading re-render; React discards the render and re-renders immediately).
+  // Sync label/url when the server data first loads (render-time adjust).
   const [prevConfig, setPrevConfig] = useState(customConfig)
   if (customConfig !== prevConfig) {
     setPrevConfig(customConfig)
     if (customConfig) {
-      setChatId(customConfig.chatId)
       setLabel(customConfig.label ?? '')
+      setBotApiUrl(customConfig.botApiBaseUrl ?? '')
     }
   }
 
   async function save() {
     const trimmed = chatId.trim()
-    if (!trimmed) {
-      toast.error('Chat ID is required')
+    if (trimmed && !/^-?\d+$/.test(trimmed)) {
+      toast.error('Chat ID must be numeric (e.g. -1001234567890)')
       return
     }
-    if (!/^-?\d+$/.test(trimmed)) {
-      toast.error('Chat ID must be numeric (e.g. -1001234567890)')
+    if (!trimmed && !customConfig && !envChatIdMasked) {
+      toast.error('Chat ID is required')
       return
     }
     setSaving(true)
     try {
-      const body: Record<string, unknown> = { chatId: trimmed, label: label.trim() || undefined }
-      // Only send botToken if the user typed something (don't overwrite existing on chat-ID-only saves)
+      const body: Record<string, unknown> = {}
+      if (trimmed) body.chatId = trimmed
+      if (label.trim()) body.label = label.trim()
+      // Only send botToken if the user typed something (don't overwrite
+      // existing on chat-ID-only saves).
       const trimmedToken = botToken.trim()
-      if (trimmedToken) {
-        body.botToken = trimmedToken
-      }
+      if (trimmedToken) body.botToken = trimmedToken
+      const trimmedUrl = botApiUrl.trim()
+      if (trimmedUrl) body.botApiBaseUrl = trimmedUrl
       await api('/api/dashboard/telegram-config', {
         method: 'PUT',
         body: JSON.stringify(body),
       })
-      toast.success(trimmedToken ? 'Telegram config saved — bot token verified' : 'Telegram chat ID saved — connection verified')
+      toast.success(
+        trimmedToken
+          ? 'Telegram config saved — bot token verified'
+          : trimmedUrl
+            ? 'Telegram config saved — local Bot API URL verified'
+            : 'Telegram chat ID saved — connection verified',
+      )
       setBotToken('') // clear the token field after save
       onSaved()
     } catch (err) {
@@ -289,6 +457,7 @@ function TelegramChatIdCard({
       setChatId('')
       setLabel('')
       setBotToken('')
+      setBotApiUrl('')
       onSaved()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Clear failed')
@@ -302,7 +471,7 @@ function TelegramChatIdCard({
     try {
       await api('/api/dashboard/telegram-config', {
         method: 'PUT',
-        body: JSON.stringify({ chatId: chatId.trim() || envChatId, clearBotToken: true }),
+        body: JSON.stringify({ clearBotToken: true }),
       })
       toast.success('Custom bot token cleared — using server default')
       onSaved()
@@ -313,100 +482,106 @@ function TelegramChatIdCard({
     }
   }
 
+  const inputCls =
+    'h-8 border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40'
+  const labelCls = 'text-[11px] font-medium uppercase tracking-wider text-zinc-500'
+
   return (
-    <Card className="p-5 bg-card/40 border-border/60">
-      <div className="flex items-center gap-2 mb-4">
-        <MessageCircle className="size-4 text-primary" />
-        <h3 className="text-sm font-medium">Telegram chat ID</h3>
-        {customConfig ? (
-          <Badge variant="outline" className="font-mono text-[10px] ml-auto border-primary/30 text-primary">
-            custom
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="font-mono text-[10px] ml-auto border-border/60 text-muted-foreground">
-            server default
-          </Badge>
-        )}
-      </div>
+    <div className="panel">
+      <PanelHeader
+        title={
+          <span className="flex items-center gap-2">
+            <MessageCircle className="size-3.5 text-zinc-500" /> Telegram storage config
+          </span>
+        }
+        meta={
+          customConfig ? (
+            <span className="rounded border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-px font-mono text-[9px] uppercase text-emerald-400">custom</span>
+          ) : (
+            <span className="rounded border border-zinc-800 px-1.5 py-px font-mono text-[9px] uppercase text-zinc-500">server default</span>
+          )
+        }
+      />
 
       {/* Security note */}
-      <div className="rounded-md border border-primary/20 bg-primary/5 p-3 mb-4 flex items-start gap-2">
-        <ShieldCheck className="size-3.5 text-primary mt-0.5 shrink-0" />
-        <p className="text-[11px] text-primary/80 leading-relaxed">
-          <strong>Chat ID</strong> is required — it tells the bot <em>where</em> to send messages.
-          <strong> Bot token</strong> is optional — provide your own to use your own bot instead of the server default.
-          The token is stored server-side only and is never returned to the browser after saving.
-        </p>
+      <div className="border-b border-zinc-800/60 px-4 py-3">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+          <p className="text-[11px] leading-relaxed text-zinc-400">
+            <strong className="text-zinc-200">Chat ID</strong> is required — it tells the bot <em>where</em> to send
+            messages. <strong className="text-zinc-200">Bot token</strong> is optional — provide your own to use your
+            own bot instead of the server default. A <strong className="text-zinc-200">local Bot API URL</strong> raises
+            the file upload limit from 50 MB to 2 GB. The token is stored server-side only and never returned to the
+            browser after saving.
+          </p>
+        </div>
       </div>
 
       {/* Current effective config */}
-      <div className="grid sm:grid-cols-2 gap-3 mb-4 text-sm">
-        <div className="rounded-md border border-border/40 bg-background/40 p-3">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground/70 mb-1">
-            Effective chat ID
-          </div>
-          <code className="font-mono text-xs text-primary break-all">
-            {customConfig?.chatId || envChatId || '— (not configured)'}
+      <div className="grid gap-2 px-4 py-3 sm:grid-cols-2">
+        <div className="panel-sub px-3 py-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-600">Effective chat ID</div>
+          <code className="break-all font-mono text-[12px] text-emerald-400">
+            {customConfig?.chatId || envChatIdMasked || '— (not configured)'}
           </code>
         </div>
-        <div className="rounded-md border border-border/40 bg-background/40 p-3">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground/70 mb-1">
-            Source
-          </div>
-          <span className="text-xs">
-            {customConfig ? 'Your custom chat ID' : envChatId ? 'Server env default' : 'Not set'}
+        <div className="panel-sub px-3 py-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-600">Bot API</div>
+          <span className="font-mono text-[12px] text-zinc-300">
+            {customConfig?.botApiBaseUrl || envBotApiUrl || 'cloud (api.telegram.org)'}
+            {usingLocalBotApi && <span className="ml-1.5 text-emerald-400">· local · 2 GB uploads</span>}
           </span>
         </div>
-        <div className="rounded-md border border-border/40 bg-background/40 p-3 sm:col-span-2">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground/70 mb-1">
-            Bot token
-          </div>
-          <span className="text-xs">
+        <div className="panel-sub px-3 py-2 sm:col-span-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-600">Bot token</div>
+          <span className="text-[12px] text-zinc-300">
             {hasCustomBotToken ? (
-              <span className="text-primary font-medium">Your custom bot token is set</span>
+              <span className="font-medium text-emerald-400">Your custom bot token is set</span>
             ) : envBotConfigured ? (
               'Server env default'
             ) : (
-              <span className="text-red-600">Not configured — provide your own below</span>
+              <span className="text-red-400">Not configured — provide your own below</span>
             )}
           </span>
         </div>
       </div>
 
       {/* Input form */}
-      <div className="space-y-3">
+      <div className="space-y-3 border-t border-zinc-800/60 px-4 py-3">
         <div className="space-y-1.5">
-          <Label htmlFor="tg-chat-id" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <Label htmlFor="tg-chat-id" className={labelCls}>
             Your Telegram chat ID
           </Label>
           <Input
             id="tg-chat-id"
             value={chatId}
             onChange={(e) => setChatId(e.target.value)}
-            placeholder="-1001234567890"
-            className="font-mono text-sm h-9"
+            placeholder={customConfig?.chatId || envChatIdMasked || '-1001234567890'}
+            className={inputCls}
           />
-          <p className="text-[11px] text-muted-foreground/70">
-            Channel/supergroup IDs start with <code className="font-mono">-100</code>. Private chat IDs are positive numbers. Forward a message from your chat to <code className="font-mono">@userinfobot</code> to find it.
+          <p className="text-[11px] leading-relaxed text-zinc-600">
+            Leave empty to keep the current chat ID ({customConfig?.chatId || envChatIdMasked || 'not set'}).
+            Channel/supergroup IDs start with <code className="font-mono">-100</code>; private chat IDs are positive
+            numbers. Forward a message from your chat to <code className="font-mono">@userinfobot</code> to find it.
           </p>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="tg-label" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Label <span className="text-muted-foreground/50 normal-case">(optional)</span>
+          <Label htmlFor="tg-label" className={labelCls}>
+            Label <span className="normal-case text-zinc-600">(optional)</span>
           </Label>
           <Input
             id="tg-label"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="My backup channel"
-            className="text-sm h-9"
+            className="h-8 border-zinc-800 bg-[#0c0c0f] text-[13px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40"
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="tg-bot-token" className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
-            <Lock className="size-3" /> Bot token <span className="text-muted-foreground/50 normal-case">(optional — use your own bot)</span>
+          <Label htmlFor="tg-bot-token" className={`flex items-center gap-1.5 ${labelCls}`}>
+            <Lock className="size-3" /> Bot token <span className="normal-case text-zinc-600">(optional — use your own bot)</span>
             {hasCustomBotToken && (
-              <Badge variant="outline" className="ml-auto font-mono text-[9px] border-primary/30 text-primary">custom</Badge>
+              <span className="ml-auto rounded border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-px font-mono text-[9px] text-emerald-400">custom</span>
             )}
           </Label>
           <div className="relative">
@@ -416,20 +591,20 @@ function TelegramChatIdCard({
               value={botToken}
               onChange={(e) => setBotToken(e.target.value)}
               placeholder={hasCustomBotToken ? '•••••••• (saved — type to replace)' : '123456789:ABCdef...'}
-              className="font-mono text-sm h-9 pr-16"
+              className={`pr-16 ${inputCls}`}
               autoComplete="off"
             />
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-2 text-[11px] text-muted-foreground"
+              className="absolute right-1.5 top-1/2 h-6 -translate-y-1/2 px-2 text-[11px] text-zinc-500"
               onClick={() => setShowBotToken((v) => !v)}
             >
               {showBotToken ? 'Hide' : 'Show'}
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground/70">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             Create a bot with <code className="font-mono">@BotFather</code> on Telegram, then paste its token here.
             Your writes will use this bot instead of the server default. Leave blank to keep the existing token.
           </p>
@@ -438,21 +613,47 @@ function TelegramChatIdCard({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={clearBotTokenOnly}
+              onClick={() => void clearBotTokenOnly()}
               disabled={clearingToken}
-              className="text-[11px] h-7 px-2 text-muted-foreground hover:text-red-600"
+              className="h-6 px-2 text-[11px] text-zinc-500 hover:text-red-400"
             >
               {clearingToken ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />}
               Clear custom bot token
             </Button>
           )}
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="tg-bot-api-url" className={labelCls}>
+            Local Bot API URL <span className="normal-case text-zinc-600">(optional — 2 GB uploads)</span>
+          </Label>
+          <Input
+            id="tg-bot-api-url"
+            value={botApiUrl}
+            onChange={(e) => setBotApiUrl(e.target.value)}
+            placeholder="http://localhost:8081  (self-hosted telegram-bot-api)"
+            className={inputCls}
+            spellCheck={false}
+          />
+          <p className="text-[11px] leading-relaxed text-zinc-600">
+            Run a{' '}
+            <a
+              href="https://github.com/tdlib/telegram-bot-api"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-400 underline underline-offset-2"
+            >
+              local Bot API server
+            </a>{' '}
+            and point this config at it to raise the per-file upload limit to 2 GB (and downloads over 20 MB). Leave
+            blank to keep the current value.
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
             size="sm"
-            onClick={save}
-            disabled={saving || !chatId.trim()}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground"
+            onClick={() => void save()}
+            disabled={saving}
+            className="h-8 bg-emerald-500 text-[13px] text-emerald-950 hover:bg-emerald-400"
           >
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             Save & verify
@@ -461,30 +662,21 @@ function TelegramChatIdCard({
             <Button
               size="sm"
               variant="outline"
-              onClick={clearCustom}
+              onClick={() => void clearCustom()}
               disabled={clearing}
-              className="border-border/60 text-muted-foreground hover:text-red-600 hover:border-red-400/30"
+              className="h-8 border-zinc-800 bg-transparent text-[13px] text-zinc-400 hover:border-red-400/30 hover:bg-red-500/10 hover:text-red-400"
             >
               {clearing ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
               Revert to default
             </Button>
           )}
-          {telegramOk ? (
-            <span className="text-[11px] text-primary/80 flex items-center gap-1">
+          {telegramOk && (
+            <span className="flex items-center gap-1 text-[11px] text-emerald-400">
               <CheckCircle2 className="size-3" /> Connected
             </span>
-          ) : null}
+          )}
         </div>
       </div>
-    </Card>
-  )
-}
-
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div>
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground/70 mb-1">{label}</div>
-      <div className="text-sm">{value}</div>
     </div>
   )
 }

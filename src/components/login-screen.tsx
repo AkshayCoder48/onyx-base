@@ -264,30 +264,26 @@ export function LoginScreen() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background">
       <main className="flex-1 grid lg:grid-cols-2">
-        {/* Left — hero / marketing (glass panel over the sunrise aurora) */}
-        <section className="relative hidden lg:flex flex-col justify-between p-10 overflow-hidden">
-          <div className="absolute inset-0 glass rounded-none" />
-          <div className="absolute inset-0 bg-gradient-to-br from-[#f2521b]/8 via-transparent to-[#ef8f2a]/10 pointer-events-none" />
-          <div className="absolute -top-24 -left-24 size-96 rounded-full bg-[#ffd9a8]/50 blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-32 -right-16 size-96 rounded-full bg-[#ff9d7a]/35 blur-3xl pointer-events-none" />
+        {/* Left — brand / info panel (dark, flat — no glass, no aurora) */}
+        <section className="relative hidden lg:flex flex-col justify-between border-r border-zinc-800 bg-[#0b0b0e] p-10 overflow-hidden">
           <div className="relative flex items-center gap-2.5">
             <Logo />
-            <span className="font-mono text-sm tracking-tight text-foreground/80">Onyx Base</span>
-            <span className="ml-2 text-[10px] font-mono px-1.5 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary uppercase">
+            <span className="font-display text-sm font-semibold tracking-[0.08em] text-zinc-100">ONYXBASE</span>
+            <span className="ml-2 text-[10px] font-mono px-1.5 py-0.5 rounded border border-emerald-400/30 bg-emerald-400/10 text-emerald-400 uppercase">
               beta
             </span>
           </div>
 
           <div className="relative space-y-6 max-w-md">
-            <h1 className="text-4xl font-semibold tracking-tight leading-[1.1]">
+            <h1 className="text-4xl font-semibold tracking-tight leading-[1.1] text-zinc-100">
               The key-value &amp; file store
               <br />
               that lives in{' '}
-              <span className="text-primary">Telegram</span>.
+              <span className="text-emerald-400">Telegram</span>.
             </h1>
-            <p className="text-muted-foreground text-[15px] leading-relaxed">
+            <p className="text-zinc-400 text-[15px] leading-relaxed">
               No database setup. Drop in a Bot Token + Chat ID and ship. Store
               key-values AND files up to 2 GB each — unlimited &amp; free for
               everyone. Sign up here to get your API key, then use it from the web
@@ -302,11 +298,11 @@ export function LoginScreen() {
             </div>
           </div>
 
-          <div className="relative font-mono text-xs text-muted-foreground/70">
-            <span className="text-primary">$</span> sign up → copy key → use anywhere.
+          <div className="relative font-mono text-xs text-zinc-600">
+            <span className="text-emerald-400">$</span> sign up → copy key → use anywhere.
             <a
               href="/docs"
-              className="ml-3 not-italic font-sans text-[11px] font-medium text-primary hover:text-[#d8410f] underline underline-offset-2 decoration-primary/40 transition-colors"
+              className="ml-3 not-italic font-sans text-[11px] font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-2 decoration-emerald-400/40 transition-colors"
             >
               Read the public API docs →
             </a>
@@ -318,8 +314,8 @@ export function LoginScreen() {
           <div className="w-full max-w-sm">
             <div className="lg:hidden flex items-center gap-2.5 mb-7">
               <Logo />
-              <span className="font-mono text-sm">Onyx Base</span>
-              <a href="/docs" className="ml-auto text-xs font-medium text-primary hover:text-[#d8410f] transition-colors">
+              <span className="font-display text-sm font-semibold tracking-[0.08em]">ONYXBASE</span>
+              <a href="/docs" className="ml-auto text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors">
                 API docs
               </a>
             </div>
@@ -343,7 +339,7 @@ export function LoginScreen() {
                 </motion.div>
               ) : (
                 <motion.div key="form" className="space-y-7" {...motionVariants}>
-                  <div className="glass rounded-3xl p-6 sm:p-7 space-y-6">
+                  <div className="panel p-6 sm:p-7 space-y-6">
                   <div className="space-y-1.5">
                     <h2 className="text-xl font-semibold tracking-tight">Get started</h2>
                     <p className="text-sm text-muted-foreground">
@@ -471,18 +467,18 @@ export function LoginScreen() {
                     {/* ── Sign in ── */}
                     <TabsContent value="signin" className="mt-5">
                       {/* Mode toggle: API key  |  Email + password */}
-                  <div className="grid grid-cols-2 gap-1 p-1 mb-4 rounded-2xl border border-white/60 bg-white/45 text-xs">
+                  <div className="grid grid-cols-2 gap-1 p-1 mb-4 rounded-md border border-zinc-800 bg-[#0c0c0f] text-xs">
                         <button
                           type="button"
                           onClick={() => setSignInMode('key')}
-                          className={`flex items-center justify-center gap-1.5 h-8 rounded-md transition-colors ${signInMode === 'key' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                          className={`flex items-center justify-center gap-1.5 h-8 rounded-[4px] transition-colors ${signInMode === 'key' ? 'bg-emerald-400/10 text-emerald-400 font-medium' : 'text-zinc-500 hover:text-zinc-200'}`}
                         >
                           <KeyRound className="size-3.5" /> API key
                         </button>
                         <button
                           type="button"
                           onClick={() => setSignInMode('email')}
-                          className={`flex items-center justify-center gap-1.5 h-8 rounded-md transition-colors ${signInMode === 'email' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                          className={`flex items-center justify-center gap-1.5 h-8 rounded-[4px] transition-colors ${signInMode === 'email' ? 'bg-emerald-400/10 text-emerald-400 font-medium' : 'text-zinc-500 hover:text-zinc-200'}`}
                         >
                           <Mail className="size-3.5" /> Email + password
                         </button>
@@ -658,19 +654,19 @@ export function LoginScreen() {
                     </TabsContent>
                   </Tabs>
 
-                  <div className="rounded-2xl border border-white/60 bg-white/45 backdrop-blur-sm p-4 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                  <div className="panel-sub p-4 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
                       <Terminal className="size-3.5" /> Prefer the terminal? Sign up there:
                     </div>
-                    <pre className="font-mono text-[12px] leading-relaxed text-primary/90 overflow-x-auto">
+                    <pre className="font-mono text-[12px] leading-relaxed text-emerald-400/90 overflow-x-auto">
 {`$ onyx login \\
     --server ${serverUrl} \\
     --name "Your Name" \\
     --email you@example.com`}
                     </pre>
-                    <p className="text-[11px] text-muted-foreground/70">
+                    <p className="text-[11px] text-zinc-600">
                       Or create the account here and connect the terminal with{' '}
-                      <code className="font-mono text-primary">onyx login --server &lt;url&gt; --key &lt;api-key&gt;</code>.
+                      <code className="font-mono text-emerald-400">onyx login --server &lt;url&gt; --key &lt;api-key&gt;</code>.
                     </p>
                   </div>
                   </div>
@@ -736,7 +732,7 @@ function SuccessPanel({
       </div>
 
       {/* Identity card */}
-      <div className="rounded-2xl border border-white/60 bg-white/45 backdrop-blur-sm p-4 space-y-3">
+      <div className="panel-sub p-4 space-y-3">
         <Row label="User ID" value={result.userId} mono accent="cyan" />
         {result.email && <Row label="Email" value={result.email} mono={false} />}
       </div>
@@ -783,8 +779,8 @@ function SuccessPanel({
         <Label className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
           <Terminal className="size-3.5" /> Connect this account from your terminal
         </Label>
-        <div className="relative rounded-lg border border-border/60 bg-stone-900">
-          <pre className="font-mono text-[12px] leading-relaxed text-primary px-3 py-3 pr-12 overflow-x-auto whitespace-pre-wrap break-all">
+        <div className="relative rounded-md border border-zinc-800 bg-[#0c0c0f]">
+          <pre className="font-mono text-[12px] leading-relaxed text-emerald-400/90 px-3 py-3 pr-12 overflow-x-auto whitespace-pre-wrap break-all">
             {`$ ${cliCommand}`}
           </pre>
           <Button
@@ -826,7 +822,7 @@ function Row({
   mono?: boolean
   accent?: 'primary' | 'cyan'
 }) {
-  const accentClass = accent === 'cyan' ? 'text-cyan-600' : 'text-primary'
+  const accentClass = accent === 'cyan' ? 'text-sky-400' : 'text-emerald-400'
   return (
     <div className="flex items-center justify-between gap-3 text-sm">
       <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</span>

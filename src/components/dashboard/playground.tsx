@@ -1,27 +1,36 @@
 'use client'
 
-import { useState, useMemo, useCallback } from 'react'
-import { Terminal, Play, Copy, Loader2, RotateCcw, ChevronRight } from 'lucide-react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import {
+  ChevronDown,
+  Copy,
+  Loader2,
+  Play,
+  RotateCcw,
+  Terminal,
+  Trash2,
+} from 'lucide-react'
 import { useOnyxBase } from '@/lib/store'
-import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Badge } from '@/components/ui/badge'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PageHeader } from './shell'
-import { toast } from 'sonner'
 import { maskKey } from './shared'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Endpoint catalog — every Onyx Base API, grouped by category.
-// `authType` controls which Bearer token is injected:
-//   - 'session'  → the logged-in user's kv_live_* key
-//   - 'none'     → no Authorization header (public endpoints)
-// ─────────────────────────────────────────────────────────────────────────────
+/* ═══════════════════════════════════════════════════════════════════════════
+   API EXPLORER — a real REST client against the deployed API surface.
 
-type Method = 'GET' | 'POST' | 'DELETE'
+   Everything the old playground did is preserved 1:1: the endpoint catalog
+   (exact same set + param templates), session Bearer injection for
+   `authType: 'session'` endpoints (public endpoints send NO auth header), the
+   live same-origin fetch with response pretty-printing, and the cURL export.
+   New chrome: grouped catalog rail, method select + editable path, custom
+   header rows, JSON body with Format, response status/latency/headers viewer,
+   and a 10-entry history with re-run.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
 interface EndpointDef {
   id: string
@@ -240,25 +249,61 @@ const CATEGORIES: Category[] = [
   // the onyxbase_* bootstrap key.
 ]
 
-const METHOD_COLORS: Record<Method, string> = {
-  GET: 'border-primary/30 bg-primary/10 text-primary',
-  POST: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-400',
-  DELETE: 'border-red-400/30 bg-red-400/10 text-red-400',
+const METHOD_BADGE: Record<Method, string> = {
+  GET: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400',
+  POST: 'border-amber-400/25 bg-amber-400/10 text-amber-400',
+  PUT: 'border-sky-400/25 bg-sky-400/10 text-sky-400',
+  DELETE: 'border-red-400/25 bg-red-400/10 text-red-400',
 }
+
+/* ─── Custom header rows ─────────────────────────────────────────────────── */
+
+interface HeaderRow {
+  id: number
+  name: string
+  value: string
+}
+
+let headerSeq = 1
+
+interface HistoryEntry {
+  id: number
+  method: Method
+  path: string
+  status: number
+  ms: number
+  at: string
+  body?: string
+  auth: boolean
+}
+
+let historySeq = 1
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   View
+   ═══════════════════════════════════════════════════════════════════════════ */
 
 export function PlaygroundView() {
   const apiKey = useOnyxBase((s) => s.apiKey)
-  const isMobile = useIsMobile()
 
   const [categoryId, setCategoryId] = useState('kv')
   const [endpointId, setEndpointId] = useState('set')
+  const [method, setMethod] = useState<Method>('POST')
   const [pathParam, setPathParam] = useState('coins')
   const [queryParam, setQueryParam] = useState('default')
-  const [body, setBody] = useState('{\n  "key": "coins",\n  "value": 500\n}')
+  const [body, setBody] = useState('{\n  "key": "coins",\n  "value": 500,\n  "collection": "default"\n}')
+  /** Manual path edits override the template resolution until re-select. */
+  const [pathOverride, setPathOverride] = useState<string | null>(null)
+
+  const [headers, setHeaders] = useState<HeaderRow[]>([])
+
   const [response, setResponse] = useState<string | null>(null)
   const [status, setStatus] = useState<number | null>(null)
   const [duration, setDuration] = useState<number | null>(null)
+  const [responseHeaders, setResponseHeaders] = useState<[string, string][]>([])
+  const [showHeaders, setShowHeaders] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [history, setHistory] = useState<HistoryEntry[]>([])
 
   const category = CATEGORIES.find((c) => c.id === categoryId)!
   const endpoint = useMemo(
@@ -266,18 +311,7 @@ export function PlaygroundView() {
     [category, endpointId],
   )
 
-  const selectEndpoint = useCallback((catId: string, epId: string) => {
-    const cat = CATEGORIES.find((c) => c.id === catId)!
-    const ep = cat.endpoints.find((e) => e.id === epId)!
-    setCategoryId(catId)
-    setEndpointId(epId)
-    setPathParam(ep.pathParams?.placeholder ?? '')
-    setQueryParam(ep.queryParams?.default ?? '')
-    setBody(ep.body ?? '')
-    setResponse(null)
-    setStatus(null)
-    setDuration(null)
-  }, [])
+  const tokenForRequest = endpoint.authType === 'session' ? apiKey : null
 
   const buildPath = useCallback(() => {
     let p = endpoint.path
@@ -290,43 +324,77 @@ export function PlaygroundView() {
     return p
   }, [endpoint, pathParam, queryParam])
 
-  const tokenForRequest = endpoint.authType === 'session' ? apiKey : null
+  const effectivePath = pathOverride ?? buildPath()
 
-  const buildCurl = useCallback(() => {
-    const path = buildPath()
-    const curl: string[] = [`curl -X ${endpoint.method} \\`, `  '${path}' \\`]
-    if (tokenForRequest) {
-      const masked = maskKey(apiKey ?? '')
-      curl.push(`  -H 'Authorization: Bearer ${masked}' \\`)
-    }
-    if (endpoint.method === 'POST' && body.trim()) {
-      curl.push(`  -H 'Content-Type: application/json' \\`, `  -d '${body.replace(/\n/g, ' ')}'`)
-    } else {
-      // strip trailing backslash from last line
-      curl[curl.length - 1] = curl[curl.length - 1].replace(/ \\$/, '')
-    }
-    return curl.join('\n')
-  }, [buildPath, endpoint, tokenForRequest, apiKey, body])
+  const selectEndpoint = useCallback((catId: string, epId: string) => {
+    const cat = CATEGORIES.find((c) => c.id === catId)!
+    const ep = cat.endpoints.find((e) => e.id === epId)!
+    setCategoryId(catId)
+    setEndpointId(epId)
+    setMethod(ep.method)
+    setPathParam(ep.pathParams?.placeholder ?? '')
+    setQueryParam(ep.queryParams?.default ?? '')
+    setBody(ep.body ?? '')
+    setPathOverride(null)
+    setResponse(null)
+    setStatus(null)
+    setDuration(null)
+    setResponseHeaders([])
+  }, [])
 
-  const run = useCallback(async () => {
+  function reRun(h: HistoryEntry) {
+    setMethod(h.method)
+    setPathOverride(h.path)
+    setBody(h.body ?? '')
+    void run(h.path, h.method, h.body, h.auth)
+  }
+
+  async function run(pathArg?: string, methodArg?: Method, bodyArg?: string, authArg?: boolean) {
+    const path = pathArg ?? effectivePath
+    const m = methodArg ?? method
+    const b = bodyArg ?? body
+    const useAuth = authArg ?? (endpoint.authType === 'session')
     setLoading(true)
     setResponse(null)
-    const path = buildPath()
+    setStatus(null)
+    setResponseHeaders([])
     const start = performance.now()
     try {
-      const headers: Record<string, string> = {}
-      if (tokenForRequest) headers.Authorization = `Bearer ${tokenForRequest}`
-      if (endpoint.method === 'POST') headers['Content-Type'] = 'application/json'
+      const headersInit: Record<string, string> = {}
+      if (useAuth && apiKey) headersInit.Authorization = `Bearer ${apiKey}`
+      for (const h of headers) {
+        const name = h.name.trim()
+        if (name) headersInit[name] = h.value
+      }
+      if ((m === 'POST' || m === 'PUT') && b.trim()) headersInit['Content-Type'] = 'application/json'
       const res = await fetch(path, {
-        method: endpoint.method,
-        headers,
-        body: endpoint.method === 'POST' && body.trim() ? body : undefined,
+        method: m,
+        headers: headersInit,
+        body: (m === 'POST' || m === 'PUT') && b.trim() ? b : undefined,
       })
       const text = await res.text()
       const elapsed = Math.round(performance.now() - start)
       setStatus(res.status)
       setDuration(elapsed)
       setResponse(pretty(text))
+      setResponseHeaders(
+        [...res.headers.entries()].map(([k, v]) => [k, v] as [string, string]),
+      )
+      setHistory((prev) =>
+        [
+          {
+            id: historySeq++,
+            method: m,
+            path,
+            status: res.status,
+            ms: elapsed,
+            at: new Date().toLocaleTimeString(),
+            body: (m === 'POST' || m === 'PUT') && b.trim() ? b : undefined,
+            auth: useAuth,
+          },
+          ...prev,
+        ].slice(0, 10),
+      )
       if (!res.ok) toast.error(`HTTP ${res.status}`)
     } catch (err) {
       setDuration(Math.round(performance.now() - start))
@@ -336,7 +404,26 @@ export function PlaygroundView() {
     } finally {
       setLoading(false)
     }
-  }, [endpoint, tokenForRequest, buildPath, body])
+  }
+
+  const buildCurl = useCallback(() => {
+    const path = effectivePath
+    const curl: string[] = [`curl -X ${method} \\`, `  '${path}' \\`]
+    if (tokenForRequest) {
+      const masked = maskKey(apiKey ?? '')
+      curl.push(`  -H 'Authorization: Bearer ${masked}' \\`)
+    }
+    for (const h of headers) {
+      if (h.name.trim()) curl.push(`  -H '${h.name.trim()}: ${h.value}' \\`)
+    }
+    if ((method === 'POST' || method === 'PUT') && body.trim()) {
+      curl.push(`  -H 'Content-Type: application/json' \\`, `  -d '${body.replace(/\n/g, ' ')}'`)
+    } else {
+      // strip trailing backslash from last line
+      curl[curl.length - 1] = curl[curl.length - 1].replace(/ \\$/, '')
+    }
+    return curl.join('\n')
+  }, [effectivePath, method, tokenForRequest, apiKey, headers, body])
 
   const copyCurl = useCallback(async () => {
     await navigator.clipboard.writeText(buildCurl())
@@ -349,190 +436,404 @@ export function PlaygroundView() {
     toast.success('Response copied')
   }, [response])
 
+  function formatJson() {
+    try {
+      const parsed = JSON.parse(body)
+      setBody(JSON.stringify(parsed, null, 2))
+      toast.success('JSON formatted')
+    } catch {
+      toast.error('Body is not valid JSON')
+    }
+  }
+
+  const totalEndpoints = CATEGORIES.reduce((n, c) => n + c.endpoints.length, 0)
+
   return (
     <div>
       <PageHeader
-        title="API Playground"
-        description="Try every Onyx Base API live. Auth is injected from your session key."
+        title="API Explorer"
+        description="Fire real, session-authenticated requests against the deployed v1 surface — auth is injected from your session key."
       />
 
-      {/* Category tabs */}
-      <Tabs value={categoryId} onValueChange={(v) => selectEndpoint(v, CATEGORIES.find((c) => c.id === v)!.endpoints[0].id)}>
-        <TabsList className="mb-4 flex-wrap h-auto">
-          {CATEGORIES.map((c) => (
-            <TabsTrigger key={c.id} value={c.id} className="text-xs">
-              {c.label}
-              <span className="ml-1.5 text-[10px] opacity-50">{c.endpoints.length}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-
-      <div className="grid lg:grid-cols-[280px_1fr] gap-4">
-        {/* Endpoint list */}
-        <Card className="bg-card/40 border-border/60 p-2 lg:max-h-[calc(100vh-280px)] overflow-y-auto scroll-slim">
-          <div className="space-y-0.5">
-            {category.endpoints.map((ep) => {
-              const active = ep.id === endpointId
-              return (
-                <button
-                  key={ep.id}
-                  onClick={() => selectEndpoint(category.id, ep.id)}
-                  className={`w-full text-left rounded-md px-2.5 py-2 transition-colors border ${
-                    active
-                      ? 'bg-primary/10 border-primary/20'
-                      : 'border-transparent hover:bg-muted/50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-0.5">
-                    <Badge variant="outline" className={`font-mono text-[9px] px-1 py-0 ${METHOD_COLORS[ep.method]}`}>
-                      {ep.method}
-                    </Badge>
-                    {active && <ChevronRight className="size-3 text-primary ml-auto" />}
-                  </div>
-                  <div className="font-mono text-[11px] text-foreground/80 truncate">{ep.path}</div>
-                  <div className="text-[11px] text-muted-foreground truncate">{ep.label}</div>
-                </button>
-              )
-            })}
-          </div>
-        </Card>
-
-        {/* Request + Response */}
-        <div className="space-y-4 min-w-0">
-          {/* Request builder */}
-          <Card className="p-4 sm:p-5 bg-card/40 border-border/60 space-y-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <Badge variant="outline" className={`font-mono text-[10px] ${METHOD_COLORS[endpoint.method]}`}>
-                  {endpoint.method}
-                </Badge>
-                <code className="font-mono text-sm text-foreground/90 break-all">{buildPath()}</code>
+      <div className="grid gap-3 lg:grid-cols-[280px_1fr]">
+        {/* ── Left: endpoint catalog (all groups, scrollable) ── */}
+        <div className="panel max-h-[calc(100vh-16rem)] self-start overflow-y-auto scroll-slim">
+          {CATEGORIES.map((cat) => (
+            <div key={cat.id} className="border-b border-zinc-800/60 last:border-0">
+              <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-zinc-800/60 bg-[#0c0c0f] px-3 py-1.5">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">{cat.label}</span>
+                <span className="ml-auto font-mono text-[9px] text-zinc-600">{cat.endpoints.length}</span>
               </div>
-              {endpoint.desc && <p className="text-xs text-muted-foreground">{endpoint.desc}</p>}
+              <div className="py-1">
+                {cat.endpoints.map((ep) => {
+                  const active = ep.id === endpointId && cat.id === categoryId
+                  return (
+                    <button
+                      key={ep.id}
+                      onClick={() => selectEndpoint(cat.id, ep.id)}
+                      className={cn(
+                        'flex w-full flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors',
+                        active ? 'bg-zinc-800/60' : 'hover:bg-zinc-900/50',
+                      )}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className={cn('rounded border px-1 py-px font-mono text-[9px] font-semibold uppercase', METHOD_BADGE[ep.method])}>
+                          {ep.method}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-300">{ep.path}</span>
+                      </span>
+                      <span className="truncate text-[10px] text-zinc-600">{ep.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* ── Right: request builder + response ── */}
+        <div className="min-w-0 space-y-3">
+          {/* Request panel */}
+          <div className="panel p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-400">Request</h3>
+              {endpoint.desc && <span className="max-w-md truncate text-[11px] text-zinc-600">{endpoint.desc}</span>}
             </div>
 
-            {endpoint.pathParams && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Path: {`{${endpoint.pathParams.name}}`}
-                </label>
-                <Input
-                  value={pathParam}
-                  onChange={(e) => setPathParam(e.target.value)}
-                  placeholder={endpoint.pathParams.placeholder}
-                  className="font-mono text-sm h-9"
-                />
+            {/* Method + path */}
+            <div className="flex gap-2">
+              <MethodSelect value={method} onChange={setMethod} />
+              <input
+                value={effectivePath}
+                onChange={(e) => setPathOverride(e.target.value)}
+                spellCheck={false}
+                className="h-8 min-w-0 flex-1 rounded-md border border-zinc-800 bg-[#0c0c0f] px-2.5 font-mono text-[13px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40 focus:outline-none"
+                aria-label="Request path"
+              />
+              <Button
+                onClick={() => void run()}
+                disabled={loading}
+                className="h-8 shrink-0 bg-emerald-500 px-3 text-[13px] text-emerald-950 hover:bg-emerald-400"
+              >
+                {loading ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />} Send
+              </Button>
+            </div>
+            {pathOverride !== null && (
+              <button
+                onClick={() => setPathOverride(null)}
+                className="mt-1 inline-flex items-center gap-1 font-mono text-[10px] text-amber-400 hover:text-amber-300"
+              >
+                <RotateCcw className="size-3" /> reset to template path
+              </button>
+            )}
+
+            {/* Path + query param builders (only when the endpoint defines them) */}
+            {(endpoint.pathParams || endpoint.queryParams) && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {endpoint.pathParams && (
+                  <div className="space-y-1">
+                    <label className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                      path · {`{${endpoint.pathParams.name}}`}
+                    </label>
+                    <input
+                      value={pathParam}
+                      onChange={(e) => {
+                        setPathParam(e.target.value)
+                        setPathOverride(null)
+                      }}
+                      placeholder={endpoint.pathParams.placeholder}
+                      className="h-8 w-full rounded-md border border-zinc-800 bg-[#0c0c0f] px-2.5 font-mono text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40 focus:outline-none"
+                    />
+                  </div>
+                )}
+                {endpoint.queryParams && (
+                  <div className="space-y-1">
+                    <label className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                      query · {endpoint.queryParams.name}
+                    </label>
+                    <input
+                      value={queryParam}
+                      onChange={(e) => {
+                        setQueryParam(e.target.value)
+                        setPathOverride(null)
+                      }}
+                      placeholder="default"
+                      className="h-8 w-full rounded-md border border-zinc-800 bg-[#0c0c0f] px-2.5 font-mono text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
-            {endpoint.queryParams && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Query: {endpoint.queryParams.name}
-                </label>
-                <Input
-                  value={queryParam}
-                  onChange={(e) => setQueryParam(e.target.value)}
-                  placeholder="default"
-                  className="font-mono text-sm h-9"
-                />
+            {/* Headers: auto auth + editable custom rows */}
+            <div className="mt-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">Headers</label>
+                <button
+                  onClick={() => setHeaders((h) => [...h, { id: headerSeq++, name: '', value: '' }])}
+                  className="font-mono text-[10px] text-emerald-400 hover:text-emerald-300"
+                >
+                  + add header
+                </button>
               </div>
-            )}
+              <div className="panel-sub flex items-center gap-2 px-2.5 py-1.5">
+                <span className="font-mono text-[10px] text-zinc-600">
+                  {tokenForRequest ? 'Authorization' : 'authorization'}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-500">
+                  {tokenForRequest ? `Bearer ${maskKey(apiKey ?? '')}` : '(none — public endpoint)'}
+                </span>
+                <span className="rounded border border-zinc-800 px-1 py-px font-mono text-[9px] uppercase text-zinc-600">auto</span>
+              </div>
+              {headers.map((h) => (
+                <div key={h.id} className="flex items-center gap-1.5">
+                  <input
+                    value={h.name}
+                    onChange={(e) => setHeaders((prev) => prev.map((x) => (x.id === h.id ? { ...x, name: e.target.value } : x)))}
+                    placeholder="X-Custom-Header"
+                    spellCheck={false}
+                    className="h-7 w-36 rounded-md border border-zinc-800 bg-[#0c0c0f] px-2 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40 focus:outline-none"
+                  />
+                  <input
+                    value={h.value}
+                    onChange={(e) => setHeaders((prev) => prev.map((x) => (x.id === h.id ? { ...x, value: e.target.value } : x)))}
+                    placeholder="value"
+                    spellCheck={false}
+                    className="h-7 min-w-0 flex-1 rounded-md border border-zinc-800 bg-[#0c0c0f] px-2 font-mono text-[11px] text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-400/40 focus:outline-none"
+                  />
+                  <button
+                    onClick={() => setHeaders((prev) => prev.filter((x) => x.id !== h.id))}
+                    className="grid size-6 shrink-0 place-items-center rounded text-zinc-600 hover:text-red-400"
+                    aria-label="Remove header"
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
 
-            {endpoint.method === 'POST' && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Request body (JSON)
-                </label>
+            {/* Body (POST/PUT) */}
+            {(method === 'POST' || method === 'PUT') && (
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">Body · JSON</label>
+                  <button onClick={formatJson} className="font-mono text-[10px] text-emerald-400 hover:text-emerald-300">
+                    format
+                  </button>
+                </div>
                 <Textarea
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  className="font-mono text-sm min-h-[120px] resize-y"
+                  spellCheck={false}
+                  className="min-h-[110px] resize-y border-zinc-800 bg-[#0c0c0f] font-mono text-[12px] text-zinc-200 focus:border-emerald-400/40"
+                  aria-label="Request body"
                 />
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1 flex-wrap">
-              <Button
-                onClick={run}
-                disabled={loading}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground"
-              >
-                {loading ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} Send request
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => { setResponse(null); setStatus(null); setDuration(null) }}
-              >
-                <RotateCcw className="size-3.5" /> Clear
-              </Button>
-            </div>
-
-            {/* curl preview */}
-            <div className="space-y-1.5 pt-2">
+            {/* cURL export */}
+            <div className="mt-3 space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+                <label className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
                   <Terminal className="size-3" /> cURL
                 </label>
-                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={copyCurl}>
+                <button onClick={() => void copyCurl()} className="flex items-center gap-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-200">
                   <Copy className="size-3" /> copy
-                </Button>
+                </button>
               </div>
-              <pre className="font-mono text-[11px] leading-relaxed text-primary/90 bg-background/60 rounded-md p-3 border border-border/40 overflow-x-auto whitespace-pre-wrap break-all max-h-40">
+              <pre className="max-h-40 overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-zinc-800 bg-[#0c0c0f] p-2.5 font-mono text-[11px] leading-relaxed text-emerald-400/90">
                 {buildCurl()}
               </pre>
             </div>
-          </Card>
+          </div>
 
-          {/* Response */}
-          <Card className="p-4 sm:p-5 bg-card/40 border-border/60 flex flex-col">
-            <div className="flex items-center justify-between mb-3">
-              <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                Response
-              </label>
-              <div className="flex items-center gap-2">
+          {/* Response panel */}
+          <div className="panel p-4">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-400">Response</h3>
+              <div className="ml-auto flex items-center gap-2">
                 {status !== null && (
-                  <div className="flex items-center gap-2 text-[11px] font-mono">
-                    <Badge
-                      variant="outline"
-                      className={status >= 200 && status < 300 ? 'border-primary/30 text-primary' : 'border-red-400/30 text-red-400'}
+                  <span className="flex items-center gap-2 font-mono text-[11px]">
+                    <span
+                      className={cn(
+                        'rounded border px-1.5 py-px font-mono text-[10px] tabular',
+                        status >= 200 && status < 300
+                          ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400'
+                          : 'border-red-400/25 bg-red-400/10 text-red-400',
+                      )}
                     >
                       {status === 0 ? 'ERR' : status}
-                    </Badge>
-                    {duration !== null && <span className="text-muted-foreground/70">{duration}ms</span>}
-                  </div>
+                    </span>
+                    {duration !== null && <span className="tabular text-zinc-500">{duration}ms</span>}
+                  </span>
+                )}
+                {responseHeaders.length > 0 && (
+                  <button
+                    onClick={() => setShowHeaders((v) => !v)}
+                    className="flex items-center gap-1 font-mono text-[10px] text-zinc-500 hover:text-zinc-300"
+                    aria-expanded={showHeaders}
+                  >
+                    {responseHeaders.length} headers <ChevronDown className={cn('size-3 transition-transform', showHeaders && 'rotate-180')} />
+                  </button>
                 )}
                 {response && (
-                  <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={copyResponse}>
+                  <button onClick={() => void copyResponse()} className="flex items-center gap-1 font-mono text-[10px] text-zinc-400 hover:text-zinc-200">
                     <Copy className="size-3" /> copy
-                  </Button>
+                  </button>
                 )}
               </div>
             </div>
-            <div className="flex-1 min-h-[200px] lg:min-h-[300px] rounded-md bg-background/60 border border-border/40 p-3 overflow-auto scroll-slim">
+
+            {/* Collapsible response headers */}
+            {showHeaders && responseHeaders.length > 0 && (
+              <div className="panel-sub mb-2 max-h-40 overflow-y-auto scroll-slim p-2">
+                {responseHeaders.map(([k, v]) => (
+                  <div key={k} className="flex gap-2 px-1 py-0.5 font-mono text-[10px] leading-relaxed">
+                    <span className="w-40 shrink-0 truncate text-zinc-500">{k}</span>
+                    <span className="min-w-0 flex-1 break-all text-zinc-400">{v}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="panel-sub min-h-48 overflow-auto scroll-slim p-3">
               {response ? (
-                <pre className="font-mono text-[12px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
-                  {response}
-                </pre>
+                <JsonBody text={response} />
               ) : (
-                <div className="h-full grid place-items-center text-xs text-muted-foreground/50">
+                <div className="grid h-full min-h-44 place-items-center font-mono text-[11px] text-zinc-600">
                   Send a request to see the response here.
                 </div>
               )}
             </div>
-          </Card>
+          </div>
+
+          {/* History — last 10, click to re-run */}
+          {history.length > 0 && (
+            <div className="panel self-start">
+              <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2.5">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-400">History</h3>
+                <button onClick={() => setHistory([])} className="font-mono text-[10px] text-zinc-500 hover:text-zinc-300">
+                  clear
+                </button>
+              </div>
+              <div className="max-h-56 overflow-y-auto scroll-slim">
+                {history.map((h) => (
+                  <button
+                    key={h.id}
+                    onClick={() => reRun(h)}
+                    className="flex w-full items-center gap-2 px-4 py-1.5 text-left transition-colors hover:bg-zinc-900/50"
+                    title="Re-run this request"
+                  >
+                    <span className={cn('rounded border px-1 py-px font-mono text-[9px] font-semibold uppercase', METHOD_BADGE[h.method])}>
+                      {h.method}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-400">{h.path}</span>
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono text-[10px] tabular',
+                        h.status >= 200 && h.status < 300 ? 'text-emerald-400' : 'text-red-400',
+                      )}
+                    >
+                      {h.status === 0 ? 'ERR' : h.status}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] tabular text-zinc-600">{h.ms}ms</span>
+                    <span className="hidden shrink-0 font-mono text-[10px] text-zinc-600 sm:block">{h.at}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Endpoint count footer */}
-      <div className="mt-3 text-xs text-muted-foreground/70 font-mono">
-        {CATEGORIES.reduce((n, c) => n + c.endpoints.length, 0)} endpoints across {CATEGORIES.length} categories
-        {isMobile ? ' · mobile' : ' · desktop'}
+      <div className="mt-3 font-mono text-[11px] text-zinc-600">
+        {totalEndpoints} endpoints across {CATEGORIES.length} categories · same-origin · session Bearer auth
       </div>
     </div>
   )
+}
+
+/* ── Method select — GET emerald / POST amber / PUT sky / DELETE red ── */
+function MethodSelect({ value, onChange }: { value: Method; onChange: (m: Method) => void }) {
+  const [open, setOpen] = useState(false)
+  const METHODS: Method[] = ['GET', 'POST', 'PUT', 'DELETE']
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          'flex h-8 w-24 items-center justify-center gap-1 rounded-md border font-mono text-[11px] font-semibold uppercase',
+          METHOD_BADGE[value],
+        )}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        {value} <ChevronDown className="size-3" />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="absolute left-0 top-9 z-30 w-24 overflow-hidden rounded-md border border-zinc-800 bg-[#101013] py-1 shadow-lg">
+            {METHODS.map((m) => (
+              <button
+                key={m}
+                onClick={() => {
+                  onChange(m)
+                  setOpen(false)
+                }}
+                className={cn(
+                  'block w-full px-3 py-1.5 text-left font-mono text-[11px] font-semibold uppercase',
+                  m === value ? 'bg-zinc-800/60 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200',
+                )}
+                role="option"
+                aria-selected={m === value}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/* ── Response body with light JSON colorization (no new deps) ── */
+function JsonBody({ text }: { text: string }) {
+  const nodes = useMemo(() => colorize(text), [text])
+  return <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed">{nodes}</pre>
+}
+
+/** Tokenize pretty JSON-ish text into colored spans: keys zinc-200, strings
+ *  emerald-400, numbers amber-400, booleans/null fuchsia-400, punctuation zinc-600. */
+function colorize(text: string): ReactNode[] {
+  const out: ReactNode[] = []
+  const re = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?)|(\btrue\b|\bfalse\b|\bnull\b)|([{}[\],:])/g
+  let last = 0
+  let m: RegExpExecArray | null
+  let key = 0
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(<span key={key++} className="text-zinc-400">{text.slice(last, m.index)}</span>)
+    if (m[1] !== undefined) {
+      if (m[2] !== undefined) {
+        // key
+        out.push(<span key={key++} className="text-zinc-200">{m[1]}</span>)
+        out.push(<span key={key++} className="text-zinc-600">{m[2]}</span>)
+      } else {
+        // string value
+        out.push(<span key={key++} className="text-emerald-400">{m[1]}</span>)
+      }
+    } else if (m[3] !== undefined) {
+      out.push(<span key={key++} className="text-amber-400">{m[3]}</span>)
+    } else if (m[4] !== undefined) {
+      out.push(<span key={key++} className="text-fuchsia-400">{m[4]}</span>)
+    } else if (m[5] !== undefined) {
+      out.push(<span key={key++} className="text-zinc-600">{m[5]}</span>)
+    }
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out.push(<span key={key++} className="text-zinc-400">{text.slice(last)}</span>)
+  return out
 }
 
 function pretty(text: string): string {

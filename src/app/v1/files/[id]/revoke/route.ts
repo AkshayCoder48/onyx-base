@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
-import { findFileById, resolveFileBotToken, markFileLinkRevoked } from '@/lib/data-store'
+import { findFileByIdWithRehydrate, resolveFileBotToken, resolveFileBotApiBaseUrl, markFileLinkRevoked } from '@/lib/data-store'
 import { invalidateCachedFileUrl } from '@/lib/telegram'
 import { logAction } from '@/lib/kv'
 
@@ -23,10 +23,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!z.ok) return authorizeFailResponse(z)
 
   const { id } = await params
-  const file = findFileById(user.dbUserId, id)
+  // Converged lookup — a recently-created file must be revocable anywhere.
+  const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
-  invalidateCachedFileUrl(file.telegramFileId, resolveFileBotToken(file))
+  // botApiBaseUrl must be passed: the cache key is a (token, backend)
+  // fingerprint — omitting it silently missed custom/local-Bot-API entries.
+  invalidateCachedFileUrl(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
   const updated = markFileLinkRevoked(user.dbUserId, id)
 
   await logAction(user, 'file.revoke', undefined, `${file.fileName}`, 'api')
