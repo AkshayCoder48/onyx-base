@@ -2781,9 +2781,16 @@ function syncRoundRunner(userId: string): Promise<boolean> {
         const retries = (accountSyncRetries.get(userId) ?? 0) + 1
         accountSyncRetries.set(userId, retries)
         if (retries <= 3) {
+          // Throttle-aware backstop: a fixed 15s used to fire right into an
+          // open throttle/breaker window (wasting the retry — the sync
+          // insta-failed and burned the budget). Delay past the live window
+          // when one exists (+1s margin), bounded at 35s so a pathological
+          // 120s window can't push recovery out forever.
+          const throttleRemaining = throttleYieldMs()
+          const delay = Math.min(35_000, Math.max(15_000, throttleRemaining + 1_000))
           setTimeout(() => {
             void runAccountSyncNow(userId)
-          }, 15000)
+          }, delay)
         }
       } else {
         accountSyncRetries.delete(userId)

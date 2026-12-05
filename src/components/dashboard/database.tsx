@@ -228,11 +228,15 @@ export function DatabaseView() {
     try {
       const url = `/api/dashboard/records/${encodeURIComponent(target.key)}?collection=${encodeURIComponent(target.collection)}`
       let res = await api<{ deleted?: boolean; durable?: boolean }>(url, { method: 'DELETE' })
-      // Pacing yields are transient (~1/45s per account) — re-try the
-      // delete a few times (each attempt also spreads the tombstone to the
-      // instance it lands on) before reporting sync-pending.
-      for (let i = 0; res.durable === false && i < 4; i++) {
-        await new Promise((r) => setTimeout(r, 12000))
+      // durable:false = the Telegram pin hasn't landed yet (throttle window
+      // / chain race). The server now waits out short windows itself, so
+      // re-try the idempotent delete with SHORT escalating waits (2s/4s/6s
+      // ≈ 12s total). The old 12s×4 cadence (48s+ of sleeping) WAS the
+      // ">60s delete" UX. Each attempt also spreads the tombstone to the
+      // instance it lands on.
+      const retryWaits = [2000, 4000, 6000]
+      for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
+        await new Promise((r) => setTimeout(r, retryWaits[i]))
         try {
           res = await api<{ deleted?: boolean; durable?: boolean }>(url, { method: 'DELETE' })
         } catch {

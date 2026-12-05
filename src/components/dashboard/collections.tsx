@@ -36,8 +36,33 @@ export function CollectionsView() {
     if (!newName.trim()) return
     setCreating(true)
     try {
-      await api('/api/dashboard/collections', { method: 'POST', body: JSON.stringify({ name: newName.trim() }) })
-      toast.success(`Collection "${newName.trim()}" created`)
+      // durable-aware create: durable:false means the Telegram pin hasn't
+      // landed (throttle window / chain race) — the entry would VANISH on
+      // the post-create refetch. Retry the idempotent create with short
+      // escalating waits before showing an honest "sync pending" state.
+      const retryWaits = [2000, 4000, 6000]
+      let res = await api<{ durable?: boolean }>('/api/dashboard/collections', {
+        method: 'POST',
+        body: JSON.stringify({ name: newName.trim() }),
+      })
+      for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
+        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        try {
+          res = await api<{ durable?: boolean }>('/api/dashboard/collections', {
+            method: 'POST',
+            body: JSON.stringify({ name: newName.trim() }),
+          })
+        } catch {
+          break
+        }
+      }
+      if (res.durable === false) {
+        toast.warning(`Collection "${newName.trim()}" created locally — sync pending`, {
+          description: 'It will propagate to the Telegram backup automatically.',
+        })
+      } else {
+        toast.success(`Collection "${newName.trim()}" created`)
+      }
       setNewName('')
       setCreateOpen(false)
       qc.invalidateQueries({ queryKey: ['collections'] })
@@ -52,8 +77,24 @@ export function CollectionsView() {
     if (!deleteTarget) return
     setDeleting(true)
     try {
-      await api(`/api/dashboard/collections/${encodeURIComponent(deleteTarget.name)}`, { method: 'DELETE' })
-      toast.success(`Deleted collection "${deleteTarget.name}"`)
+      const url = `/api/dashboard/collections/${encodeURIComponent(deleteTarget.name)}`
+      let res = await api<{ durable?: boolean }>(url, { method: 'DELETE' })
+      const retryWaits = [2000, 4000, 6000]
+      for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
+        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        try {
+          res = await api<{ durable?: boolean }>(url, { method: 'DELETE' })
+        } catch {
+          break
+        }
+      }
+      if (res.durable === false) {
+        toast.warning(`Deleted "${deleteTarget.name}" locally — sync pending`, {
+          description: 'The delete will propagate to the Telegram backup automatically.',
+        })
+      } else {
+        toast.success(`Deleted collection "${deleteTarget.name}"`)
+      }
       setDeleteTarget(null)
       qc.invalidateQueries({ queryKey: ['collections'] })
     } catch (err) {

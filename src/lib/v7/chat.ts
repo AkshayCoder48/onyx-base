@@ -59,6 +59,7 @@ import {
   type AccountManifest,
 } from '@/lib/telegram'
 import { mergeAccountManifests, asArray } from '@/lib/v7/legacy-merge'
+import { perfCount } from '@/lib/perf'
 import { fetchLegacyV6StateForMigration, clearLegacyV6PendingOps } from '@/lib/v7/legacy-chat'
 import {
   compositeKey,
@@ -615,13 +616,31 @@ export async function syncIgnisAccount(
 ): Promise<AccountEntryV7 | null> {
   const a = adapter
   if (!a) return null
-  if (throttleYieldMs() > 0) return null
+
+  // THROTTLE-AWARE WRITE PATH (the "creation broken" fix). A live Telegram
+  // 429 window is usually SHORT (per-chat limits: retry_after 1-5s is the
+  // common case). The old insta-fail (return null the moment throttleYieldMs()
+  // was positive) turned every throttled write into durable:false + a
+  // vanished creation the moment ANY 429 landed — and the client's 12s-sleep
+  // retry loop turned that into the 60s+ UX. Instead: WAIT OUT the window,
+  // bounded (≤8s). Past the bound, fail honestly (durable:false) and let the
+  // failure backstop + client retry own the recovery. Calling into a live
+  // throttle window re-violates and extends it, so the wait is the only
+  // correct move — never a retry.
+  const waitMs = Math.min(throttleYieldMs(), 8_000)
+  if (waitMs > 0) {
+    perfCount('sync:throttleWait')
+    await sleep(waitMs)
+    // Still throttled past the bound (a long breaker cooldown or a big
+    // retry_after) — give up honestly, never hammer through it.
+    if (throttleYieldMs() > 0) return null
+  }
 
   // 3 attempts: a contested round (rival pinned between our fetch and our
   // pin) needs fetch→merge→re-pin, and a second rival can extend that once.
   // Beyond 3 the postVerifyCheck backstop (chain-validated) owns the repair.
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await sleep(1200 + Math.random() * 800)
+    if (attempt > 0) await sleep(1500 + Math.random() * 1500)
 
     // Allow-empty: a chat with NO pin yet is a fresh install — the migration
     // branch below pins the very first index. Null (unreadable / foreign

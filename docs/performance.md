@@ -300,3 +300,66 @@ to 1–2 sync rounds via the single-flight runner. The PRD's <150ms SET
 target is NOT physically reachable with Telegram-pinned durability and
 is not claimed. Warm GET application-processing is ~1ms (Server-Timing);
 observed network-bound latency is dominated by the client↔Vercel hop.
+
+## 11 · Throttle-storm release (the "creations vanish / 60s writes" fix)
+
+### The production incident this closes
+
+Post-deploy probes against production reproduced a failure chain the rig
+could not see (the mock Bot API never emits 429s — real Telegram does):
+
+1. One contested write (chain-race re-loops) leaves a trail of 429s
+   (Telegram's per-chat ~1 msg/s limit).
+2. The flood breaker counted ANY non-OK response — including benign 400s
+   from the superseded-doc cleanup (`message to delete not found`) —
+   5 consecutive trips a **120s instance outage**.
+3. During the outage `throttleYieldMs() > 0` made every sync return null
+   INSTANTLY: `durable:false` with `syncMs=0` — the write lived only in
+   instance memory and VANISHED on the next cross-instance refetch.
+4. The dashboard clients retried `durable:false` with **12s sleeps × 4**
+   (48s+ of pure waiting) — the exact ">60s SET/DELETE" UX — and
+   collection create/delete showed plain success regardless of `durable`,
+   so a vanishing pin read as "creation broken".
+
+Probe evidence (production, before this fix): 10 concurrent SETs →
+9/10 `durable:false` (15–17s) → 8/10 keys gone minutes later; sequential
+SETs → 292ms `durable:false syncMs=0` insta-fails for ~2 minutes.
+
+### The fixes
+
+1. **Breaker discipline** (`telegram.ts`): only 429s and network errors
+   count toward the breaker (benign 4xx are logic outcomes, not flood
+   signals); threshold 5 → 8; cooldown 120s → **30s**; the synthetic
+   breaker response reports the true remaining cooldown.
+2. **Throttle-aware write path** (`v7/chat.ts`): `syncIgnisAccount` now
+   WAITS OUT a live throttle window (bounded ≤8s — the common per-chat
+   retry_after is 1–5s) instead of insta-failing. Calling into a live
+   window re-violates and extends it, so waiting is the only correct move.
+3. **Throttle-aware failure backstop** (`data-store.ts`): the delayed
+   re-run schedules past the live window (+1s margin, bounded 35s).
+4. **Wider chain-race jitter** (1.5–3s) so rival instances stop
+   sync-stepping into each other.
+5. **API-key durability gate** (`api-keys/route.ts`): key creation now
+   awaits the pinned state (bounded 22s) and reports `durable` honestly;
+   the client shows a "sync pending" warning (NO auto re-POST — key
+   creation is not idempotent).
+6. **Durable-aware client retries** (record-dialog, database delete,
+   collections create/delete): 2s/4s/6s escalating retries (≈12s worst
+   case) instead of 12s×4; collection create/delete now honor the
+   `durable` flag at all (they ignored it before).
+
+### Rig verification (incl. a 429 fault-injection mock)
+
+| Suite | Result |
+|---|---|
+| race-repro (12 concurrent × 2 instances, 3 rounds, cold-verified) | 12/12 durable, 12/12 survivors ×3 |
+| crud-suite across the 2-instance spray | **29/29 PASS** |
+| reliability.ts | **20/20** |
+| size-bench (3c/100c/1KB/10KB/100KB) | durable:true, byte-EXACT, GET 3–6ms |
+| throttle-storm test (mock 429 window: 6 calls, retry_after 3s) | no insta-fail; all 3 probes durable; 100% survival (the last sync's op-superset carries earlier pending writes) |
+| single-instance 10 concurrent SETs | 10/10 durable in 2.0s (perfectly coalesced) |
+| tsc / eslint / next build | 0 / 0 / green |
+
+The mock Bot API gained a fault-injection surface
+(`POST /__throttle?secs=N&calls=K` → next K calls answer 429 with
+`retry_after: N`) so throttle-storm behavior is now regression-testable.

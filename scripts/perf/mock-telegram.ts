@@ -28,6 +28,9 @@ const state = {
   pinnedId: null as number | null,
   filesByPath: new Map<string, number>(),
   counts: {} as Record<string, number>,
+  /** Fault injection: make the next N Bot API calls 429 with retry_after. */
+  throttleRemaining: 0,
+  throttleRetryAfter: 3,
 }
 
 function bump(method: string) {
@@ -71,7 +74,16 @@ const server = Bun.serve({
       state.pinnedId = null
       state.filesByPath.clear()
       state.counts = {}
+      state.throttleRemaining = 0
       return json({ ok: true, reset: true })
+    }
+    // ── fault injection: arm a synthetic 429 window ──────────────────────
+    if (url.pathname === '/__throttle') {
+      const secs = Number(url.searchParams.get('secs') ?? '3')
+      const calls = Number(url.searchParams.get('calls') ?? '6')
+      state.throttleRetryAfter = Math.max(1, Math.min(secs, 120))
+      state.throttleRemaining = Math.max(0, calls)
+      return json({ ok: true, armed: true, retryAfter: state.throttleRetryAfter, calls: state.throttleRemaining })
     }
 
     // ── file download (no latency — CDN-ish) ─────────────────────────────
@@ -84,6 +96,16 @@ const server = Bun.serve({
     }
 
     await latency()
+
+    // ── fault injection: synthetic 429s (Telegram per-chat limit shape) ──
+    if (state.throttleRemaining > 0 && !url.pathname.startsWith('/__')) {
+      state.throttleRemaining -= 1
+      bump('THROTTLED_429')
+      return json(
+        { ok: false, description: `Too Many Requests: retry after ${state.throttleRetryAfter}`, parameters: { retry_after: state.throttleRetryAfter } },
+        429,
+      )
+    }
 
     // ── getMe (health pings) ─────────────────────────────────────────────
     if (url.pathname === '/getMe') {

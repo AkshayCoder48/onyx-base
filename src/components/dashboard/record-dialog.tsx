@@ -111,11 +111,14 @@ function RecordForm({
         method: 'POST',
         body: payload,
       })
-      // Pacing yields (durable:false) are transient by construction (writes
-      // are paced ~1/45s per account) — silently re-try the idempotent
-      // upsert a few times before telling the user it's still pending.
-      for (let i = 0; res.record?.durable === false && i < 4; i++) {
-        await new Promise((r) => setTimeout(r, 12000))
+      // durable:false means the Telegram pin hasn't landed YET (throttle
+      // window / chain race). The server now waits out short windows itself
+      // (bounded ≤8s), so a false here means "still contested" — re-try the
+      // idempotent upsert with SHORT escalating waits (2s/4s/6s ≈ 12s total).
+      // The old 12s×4 cadence (48s+ of sleeping) WAS the ">60s save" UX.
+      const retryWaits = [2000, 4000, 6000]
+      for (let i = 0; res.record?.durable === false && i < retryWaits.length; i++) {
+        await new Promise((r) => setTimeout(r, retryWaits[i]))
         try {
           res = await api<{ record?: { durable?: boolean } }>('/api/dashboard/records', {
             method: 'POST',

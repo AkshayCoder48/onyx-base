@@ -910,6 +910,14 @@ curl -X POST https://onyx.example.com/api/admin/promote \\
 
 ## 10 · Storage model — V7 'Ignis' LSM-Tree chat architecture (Swift performance release)
 
+> **Throttle-storm release canary**: this deployment closes the
+> "creations vanish / 60s writes" production failure mode. The flood breaker
+> now counts ONLY 429s and network errors (benign 4xx no longer trip a
+> 120s instance outage), the breaker cooldown is 30s, and the write path
+> WAITS OUT short Telegram throttle windows (bounded ≤8s) instead of
+> insta-failing durable:false — plus an api-key durability gate and
+> durable-aware client retries (2s/4s/6s instead of 12s×4).
+
 > **Durability-integrity release canary**: this deployment ships
 > CHAIN-VALIDATED syncs (every sync doc carries base + ancestry chain; a
 > clobbered writer re-pins the superset instead of silently losing ops —

@@ -341,7 +341,7 @@ export function ApiKeysView() {
     if (!createForm.name.trim()) return
     setCreating(true)
     try {
-      const res = await api<{ apiKey: ApiKeyView }>('/api/dashboard/api-keys', {
+      const res = await api<{ apiKey: ApiKeyView; durable?: boolean }>('/api/dashboard/api-keys', {
         method: 'POST',
         body: JSON.stringify(formToBody(createForm, false)),
       })
@@ -349,7 +349,19 @@ export function ApiKeysView() {
       setCreateForm(EMPTY_FORM)
       setCreateOpen(false)
       qc.invalidateQueries({ queryKey: ['api-keys'] })
-      toast.success('API key created')
+      // Honest durability reporting (the "key creation broken" fix). NO
+      // client re-POST on durable:false — key creation is NOT idempotent (a
+      // retry would mint a second key). The server already waited (bounded
+      // 22s gate); the failure backstop re-syncs automatically. The key
+      // itself is displayed either way (it exists locally and the copy-once
+      // secret must be shown now).
+      if (res.durable === false) {
+        toast.warning('API key created — Telegram sync pending', {
+          description: 'The key works on this server now; the backup will finish syncing automatically.',
+        })
+      } else {
+        toast.success('API key created')
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Create failed')
     } finally {

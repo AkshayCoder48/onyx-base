@@ -122,22 +122,30 @@ export function getBotApiBackendLabel(botApiBaseUrlOverride?: string): string {
  * and tie up server resources.
  */
 /**
- * Flood circuit-breaker. Consecutive Telegram failures (HTTP 429s, network
- * errors) open the breaker; while open, ALL Bot API calls short-circuit to
- * a synthetic 429 WITHOUT touching the network, so the flood can actually
- * decay instead of being sustained by our own retries. Any success closes
- * it immediately. Per-instance (each instance quiets itself after its own
- * failures — aggregate load still collapses).
+ * Flood circuit-breaker. Consecutive FLOOD-CLASS failures (HTTP 429s and
+ * network-level errors) open the breaker; while open, ALL Bot API calls
+ * short-circuit to a synthetic 429 WITHOUT touching the network, so the
+ * flood can actually decay instead of being sustained by our own retries.
+ * Any success closes it immediately. Per-instance (each instance quiets
+ * itself after its own failures — aggregate load still collapses).
+ *
+ * ONLY 429s and network errors count. Benign 4xx responses (a deleteMessage
+ * for an already-deleted doc, a "message is not modified" edit, bad request
+ * shapes) are LOGIC outcomes, not flood signals — counting them tripped the
+ * breaker on perfectly healthy traffic (production proof: the superseded-doc
+ * cleanup fires one deleteMessage per sync; five of those 400s in a row put
+ * the whole instance into a 120s outage where every write returned
+ * durable:false instantly — the "creation broken" symptom).
  *
  * Without this, a sick bot + retried syncs/repairs/rehydrates form a
  * self-sustaining flood: every call 429s, every 429 schedules another call,
  * and nothing ever succeeds. With this, the system goes quiet-and-honest
- * (fast durable:false) for 120s windows until Telegram recovers.
+ * (fast durable:false) for a SHORT window until Telegram recovers.
  */
 let floodFailures = 0
 let breakerOpenUntil = 0
-const BREAKER_THRESHOLD = 5
-const BREAKER_COOLDOWN_MS = 120_000
+const BREAKER_THRESHOLD = 8
+const BREAKER_COOLDOWN_MS = 30_000
 
 let lastBreakerError: string | null = null
 
@@ -157,11 +165,12 @@ export function telegramBreakerStatus(): {
 }
 
 function fakeFloodResponse(): Response {
+  const retryAfterSecs = Math.max(1, Math.ceil((breakerOpenUntil - Date.now()) / 1000))
   return new Response(
     JSON.stringify({
       ok: false,
-      description: 'Too Many Requests: retry after 120 (local flood breaker open)',
-      parameters: { retry_after: 120 },
+      description: `Too Many Requests: retry after ${retryAfterSecs} (local flood breaker open)`,
+      parameters: { retry_after: retryAfterSecs },
     }),
     { status: 429, headers: { 'Content-Type': 'application/json' } },
   )
@@ -243,16 +252,23 @@ async function breakerFetch(url: string, init?: RequestInit): Promise<Response> 
       floodFailures = 0
       breakerOpenUntil = 0
       lastBreakerError = null
-    } else {
+    } else if (res.status === 429) {
+      // FLOOD-CLASS: a real Telegram throttle. Counts toward the breaker
+      // and arms the throttle window.
       floodFailures += 1
-      lastBreakerError = `HTTP ${res.status} on ${new URL(url).pathname}`
-      if (res.status === 429) void recordThrottle(url, res.clone())
+      lastBreakerError = `HTTP 429 on ${new URL(url).pathname}`
+      void recordThrottle(url, res.clone())
       if (floodFailures >= BREAKER_THRESHOLD) {
         breakerOpenUntil = Date.now() + BREAKER_COOLDOWN_MS
         console.error(
-          `[telegram] flood breaker OPEN (${floodFailures} consecutive failures, last: ${lastBreakerError}) — quiet for 120s`,
+          `[telegram] flood breaker OPEN (${floodFailures} consecutive 429s, last: ${lastBreakerError}) — quiet for ${BREAKER_COOLDOWN_MS / 1000}s`,
         )
       }
+    } else {
+      // Benign logic outcome (400/404/409 … e.g. "message to delete not
+      // found"). Does NOT count toward the breaker — see the breaker comment
+      // block above for the production incident counting these caused.
+      lastBreakerError = `HTTP ${res.status} on ${new URL(url).pathname} (benign, not counted)`
     }
     return res
   } catch (err) {
@@ -261,7 +277,7 @@ async function breakerFetch(url: string, init?: RequestInit): Promise<Response> 
     if (floodFailures >= BREAKER_THRESHOLD) {
       breakerOpenUntil = Date.now() + BREAKER_COOLDOWN_MS
       console.error(
-        `[telegram] flood breaker OPEN (${floodFailures} consecutive failures, last: ${lastBreakerError}) — quiet for 120s`,
+        `[telegram] flood breaker OPEN (${floodFailures} consecutive failures, last: ${lastBreakerError}) — quiet for ${BREAKER_COOLDOWN_MS / 1000}s`,
       )
     }
     throw err

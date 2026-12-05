@@ -5,6 +5,7 @@ import {
   listApiKeys,
   createApiKey,
   resolveChatId,
+  awaitDurabilityGate,
   type ApiKeyScope,
   type ApiKeyOpts,
 } from '@/lib/data-store'
@@ -74,6 +75,12 @@ export async function POST(req: NextRequest) {
   }
 
   const created = createApiKey(user.dbUserId, name, opts)
+  // DURABILITY GATE (the "key creation broken" fix): the old route returned
+  // success in ~300ms while the pin was still a debounced 1s away — a
+  // failed/throttled sync silently dropped the "created" key (it vanished
+  // on the next refetch from another instance). Await the pinned state
+  // (bounded 22s) and report `durable` honestly; false = retryable.
+  const durable = await awaitDurabilityGate(user.userId, `apikey.create:${name}`)
   await logAction(user, 'apikey.create', undefined, `name=${name} scopes=${created.scopes.join(',') || '*'}`, 'dashboard')
   void sendEventMessage(
     {
@@ -85,5 +92,5 @@ export async function POST(req: NextRequest) {
     },
     resolveChatId(user.dbUserId),
   )
-  return ok({ apiKey: apiKeyToView(created) })
+  return ok({ apiKey: apiKeyToView(created), durable })
 }
