@@ -266,6 +266,8 @@ Authorization: Bearer kv_live_abc123def456…
 |:---|:---|:---|
 | \`POST\` | \`/v1/set\` | Set / upsert a value. Body: \`{ "key", "value", "collection"? }\`. Values are auto-typed (string / number / boolean / JSON). |
 | \`GET\` | \`/v1/get/:key?collection=default\` | Read a value. Returns \`{ ok, key, value, type, collection, updatedAt }\`. 404 when the key doesn't exist. |
+| \`POST\` | \`/v1/mget\` | **Multi-key GET** — one round trip for up to 100 keys. Body: \`{ "keys": ["k1","k2",...], "collection"? }\`. Response preserves key order; missing keys are reported per-key (\`results[].found:false\` + a \`missing\` array) — the batch never 404s. \`GET /v1/mget?keys=k1,k2&collection=...\` is the convenience variant. |
+| \`POST\` | \`/v1/mset\` | **Multi-key SET** — up to 100 \`{ "key", "value", "collection"? }\` entries in one request. All N writes ship with ONE merged durability sync (one sync-doc upload + one pin + one verify) instead of N sequential syncs — the Telegram cost of a write burst collapses from O(N) to O(1). Idempotent upserts; retry the whole batch safely when \`durable:false\`. |
 | \`DELETE\` | \`/v1/delete/:key?collection=default\` | Remove a key + its Telegram mirror message. 404 when the key doesn't exist. |
 | \`GET\` | \`/v1/list?collection=default\` | List keys in a collection. Returns \`{ ok, keys, count, collection }\`. |
 | \`GET\` | \`/v1/export?collection=default\` | Dump the whole database (or one collection) as a JSON object. Non-default collections are prefixed with the collection name + a dot. |
@@ -316,8 +318,8 @@ set means full access.
 
 | Scope | What it allows |
 |:---|:---|
-| \`read\` | \`GET /v1/get/:key\`, \`/v1/list\`, \`/v1/stats\`, \`/v1/logs\`, \`/v1/health\`, \`/v1/whoami\`, \`GET /v1/collections\` |
-| \`write\` | \`POST /v1/set\` |
+| \`read\` | \`GET /v1/get/:key\`, \`POST|GET /v1/mget\`, \`/v1/list\`, \`/v1/stats\`, \`/v1/logs\`, \`/v1/health\`, \`/v1/whoami\`, \`GET /v1/collections\` |
+| \`write\` | \`POST /v1/set\`, \`POST /v1/mset\` |
 | \`delete\` | \`DELETE /v1/delete/:key\` |
 | \`files\` | \`/v1/files/*\` (upload, list, metadata, link mint/revoke, delete) and the public download proxy |
 | \`collections\` | \`/v1/collections/*\` (create, delete, detail) |
@@ -903,7 +905,17 @@ curl -X POST https://onyx.example.com/api/admin/promote \\
 
 ---
 
-## 10 · Storage model — V7 'Ignis' LSM-Tree chat architecture
+## 10 · Storage model — V7 'Ignis' LSM-Tree chat architecture (Swift performance release)
+
+> **Swift release canary**: this deployment ships the complete read/write
+> performance overhaul — single-flight sync coalescing (O(N)→O(1) Telegram
+> calls for write bursts), the ≤1.5s pin micro-cache (warm reads pay zero
+> Telegram round trips), lazy cold-segment loading, the 4-round-trip durable
+> write path, MGET/MSET batch endpoints, and per-request Server-Timing
+> instrumentation. Measured: 100 concurrent writes 10.1s → 2.2s p50 with
+> 12.9× fewer Bot API calls; warm read-after-write 270ms → 19ms (local rig,
+> 250ms RTT). See /docs/performance.md in the repository for the full
+> before/after methodology.
 
 - **LSM-Tree engine (IgnisDB architecture port — github.com/buraksocial/IgnisDB)** —
   records live in per-account Log-Structured Merge Tree engines: a byte-budgeted

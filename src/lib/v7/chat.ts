@@ -49,6 +49,7 @@ import {
   downloadJsonDocument,
   isV6Entry,
   isV7Entry,
+  lastSeenPinMessageId,
   throttleYieldMs,
   V7_SEGMENT_MARKER,
   V7_SYNC_DOC_MARKER,
@@ -167,6 +168,7 @@ const stats = {
   migrations: 0,
   rehydrates: 0,
   syncDocOnlyRehydrates: 0,
+  lazyRehydrates: 0,
   lastError: null as string | null,
 }
 
@@ -335,7 +337,13 @@ export async function rehydrateIgnisAccount(
     consumeSyncDoc(userId, entry, doc, engine)
 
     if (!known) {
-      await engine.ensureSegmentsLoaded()
+      // LAZY segments (perf overhaul): point reads load ONLY the one segment
+      // whose key range contains the composite (engine.get read-through);
+      // scans/lists load transiently with bounded parallelism inside
+      // engine.scan. Eagerly loading EVERY segment on every cold boot made a
+      // cold point-GET pay N segment downloads (measured: 3.3s first GET in
+      // production) — the ops in the sync doc cover recent writes already.
+      stats.lazyRehydrates++
     } else {
       stats.syncDocOnlyRehydrates++
     }
@@ -460,7 +468,9 @@ async function migrateToV7(
     accounts: { ...idx.accounts, [userId]: newEntry },
     exportedAt: new Date().toISOString(),
   }
-  const pinned = await pinAccountIndex(idx2)
+  const pinned = await pinAccountIndex(idx2, undefined, undefined, undefined, {
+    assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
+  })
   if (!pinned) return null
   const verify = await fetchAccountIndex()
   const cur = verify?.accounts[userId]
@@ -606,7 +616,9 @@ export async function syncIgnisAccount(
       accounts: { ...idx.accounts, [userId]: newEntry },
       exportedAt: new Date().toISOString(),
     }
-    const pinned = await pinAccountIndex(idx2)
+    const pinned = await pinAccountIndex(idx2, undefined, undefined, undefined, {
+      assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
+    })
     if (!pinned) continue
 
     // Verify: our entry is the tip for this account, or a later writer
@@ -707,7 +719,9 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
         accounts: { ...idx.accounts, [userId]: newEntry },
         exportedAt: new Date().toISOString(),
       }
-      const pinned = await pinAccountIndex(idx2)
+      const pinned = await pinAccountIndex(idx2, undefined, undefined, undefined, {
+        assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
+      })
       if (!pinned) continue
       const verify = await fetchAccountIndex()
       const cur = verify?.accounts[userId]

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+export {}
 /** Direct manifest surgery: remove test files from the usr_2za2wm account
  * manifest in the Telegram durable layer — single-writer, no app instances
  * involved (deterministic, immune to multi-instance last-writer races).

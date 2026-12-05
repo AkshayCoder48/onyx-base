@@ -68,6 +68,7 @@ import {
   v7ChatStats,
 } from '@/lib/v7/chat'
 import { LsmEngine, type LsmSegmentIo } from '@/lib/lsm/engine'
+import { perfCount } from '@/lib/perf'
 import {
   msOf,
   maxIso,
@@ -2370,6 +2371,49 @@ export async function syncAccountManifestToTelegram(
 
 const accountRehydrateGuard = new Map<string, number>()
 const ACCOUNT_REHYDRATE_MIN_INTERVAL_MS = 2000
+/**
+ * Tighter guard for the FRESH (miss-path) rehydrate: read-your-writes must
+ * bypass the 2s window, but polling a genuinely-missing key must not
+ * stampede getChat — 750ms caps the fresh path's Telegram rate while still
+ * catching writes pinned milliseconds ago.
+ */
+const ACCOUNT_REHYDRATE_FRESH_MIN_INTERVAL_MS = 750
+
+/** Single-flight flag for background freshness refreshes per account. */
+const backgroundFreshInFlight = new Set<string>()
+
+/**
+ * NON-BLOCKING freshness refresh (the warm GET hit path). Serves the read
+ * from memory immediately; the pin check runs detached (micro-cached getChat,
+ * 2s guard per account) so a warm hit pays ZERO Telegram RTTs. Cross-instance
+ * read-your-writes is preserved by the BLOCKING miss path (maybeRehydrateAccount
+ * with fresh:true inside getKeyWithRehydrate) — a local miss still pulls the
+ * latest manifest before answering 404.
+ *
+ * Best-effort: on serverless the detached task may not survive the response —
+ * acceptable, the miss path is the correctness net (this only improves
+ * staleness windows, never correctness).
+ */
+export function backgroundFreshenAccount(publicUserId: string): void {
+  if (backgroundFreshInFlight.has(publicUserId)) return
+  const last = accountRehydrateGuard.get(publicUserId) ?? 0
+  if (Date.now() - last < ACCOUNT_REHYDRATE_MIN_INTERVAL_MS) return
+  backgroundFreshInFlight.add(publicUserId)
+  accountRehydrateGuard.set(publicUserId, Date.now())
+  void (async () => {
+    try {
+      const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh: false })
+      if (!idx) return
+      const entry = idx.accounts[publicUserId]
+      if (entry && entry.messageId === lastDurableRev.get(publicUserId)) return
+      await rehydrateAccountFromTelegram(publicUserId, idx)
+    } catch {
+      /* best-effort freshness — never surfaces */
+    } finally {
+      backgroundFreshInFlight.delete(publicUserId)
+    }
+  })()
+}
 
 /**
  * Best-effort guarded rehydrate of ONE account's latest manifest from the
@@ -2382,21 +2426,32 @@ const ACCOUNT_REHYDRATE_MIN_INTERVAL_MS = 2000
  * pinned/restored, and the manifest download is skipped when they match
  * (the miss is genuine). This makes the call cheap enough (~1 getChat) to
  * run on EVERY list/export for freshness — not just on empty results.
+ *
+ * Perf: `opts.fresh` forces a REAL getChat (bypassing both the 2s guard and
+ * the pin micro-cache) — used by the read-MISS path where read-your-writes
+ * across instances must see a write that was pinned milliseconds ago. The
+ * default (fresh:false) serves from the ≤1.5s pin micro-cache: a warm burst
+ * of GETs pays ONE getChat per window instead of one per request.
  */
-export async function maybeRehydrateAccount(publicUserId: string): Promise<boolean> {
+export async function maybeRehydrateAccount(
+  publicUserId: string,
+  opts?: { fresh?: boolean },
+): Promise<boolean> {
+  const fresh = opts?.fresh === true
   const last = accountRehydrateGuard.get(publicUserId) ?? 0
   const now = Date.now()
-  if (now - last < ACCOUNT_REHYDRATE_MIN_INTERVAL_MS) return false
+  if (fresh && now - last < ACCOUNT_REHYDRATE_FRESH_MIN_INTERVAL_MS) return false
+  if (!fresh && now - last < ACCOUNT_REHYDRATE_MIN_INTERVAL_MS) return false
   accountRehydrateGuard.set(publicUserId, now)
   try {
-    const idx = await fetchAccountIndex()
+    const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh })
     // Unreadable index (flood): fail open to local state WITHOUT calling
     // rehydrate (it would just re-fetch the same unreadable index — a
     // wasted call on every flood read).
     if (!idx) return false
     const entry = idx.accounts[publicUserId]
     if (entry && entry.messageId === lastDurableRev.get(publicUserId)) return false
-    const r = await rehydrateAccountFromTelegram(publicUserId)
+    const r = await rehydrateAccountFromTelegram(publicUserId, idx)
     return r.attempted && !r.error
   } catch {
     return false
@@ -2407,8 +2462,15 @@ export async function maybeRehydrateAccount(publicUserId: string): Promise<boole
  * Fetch + restore ONE account's manifest from Telegram (by userId). Used by the
  * auth layer on a key-miss: instead of pulling the whole-world V3 document, we
  * pull only the affected account's document. Best-effort, never throws.
+ *
+ * Perf: `idxIn` lets a caller that JUST fetched the index (auth slow path,
+ * maybeRehydrate) pass it through — the duplicate getChat + index-doc download
+ * per cold request was a measured 300-600ms of pure redundancy.
  */
-export async function rehydrateAccountFromTelegram(userId: string): Promise<{
+export async function rehydrateAccountFromTelegram(
+  userId: string,
+  idxIn?: AccountIndex | null,
+): Promise<{
   attempted: boolean
   users: number
   apiKeys: number
@@ -2419,11 +2481,14 @@ export async function rehydrateAccountFromTelegram(userId: string): Promise<{
 }> {
   // Fresh index (bypass the per-instance cache): rehydrating from a stale
   // cached index would restore an OLD manifest and miss just-written keys.
-  let idx: AccountIndex | null = null
-  try {
-    idx = await fetchAccountIndex()
-  } catch {
-    idx = null
+  // (When the caller passes idxIn, that fetch already happened — reuse it.)
+  let idx: AccountIndex | null = idxIn ?? null
+  if (!idx) {
+    try {
+      idx = await fetchAccountIndex()
+    } catch {
+      idx = null
+    }
   }
   if (!idx) return { attempted: false, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0 }
   accountIndexCache = idx
@@ -2570,8 +2635,9 @@ export async function migrateV3ToV4(): Promise<{
  * full-state sync if not yet in V4 mode (e.g. migration hasn't run).
  */
 const accountSyncTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const accountSyncInFlight = new Map<string, Promise<unknown>>()
-const accountSyncDirty = new Set<string>()
+// (single-flight sync state — syncActive / syncPending — lives next to
+// syncRoundRunner below; the old accountSyncInFlight/accountSyncDirty maps
+// were replaced by the coalescing runner.)
 
 /**
  * One-shot V4 probe. `v4ModeActive` starts false on every cold boot / hot
@@ -2639,51 +2705,110 @@ function syncWithDeadline(userId: string): Promise<AccountIndexEntry | null> {
   })
 }
 
-function runAccountSyncNow(userId: string): Promise<boolean> {
-  const existing = accountSyncInFlight.get(userId)
-  if (existing) {
-    accountSyncDirty.add(userId)
-    return existing as Promise<boolean>
-  }
-  lastSyncStartAt.set(userId, Date.now())
-  const p = (async () => {
+// ─── Single-flight sync coalescing (perf overhaul) ───────────────────────────
+//
+// THE BUG THIS FIXES: flushAccountSync used to RACE concurrent same-instance
+// writes — each writer ran its OWN full sync (fetch → upload → pin → verify,
+// 5-6 Telegram RTTs each). They all serialized on the index pin lock anyway,
+// so N concurrent SETs became N stacked syncs behind one lock: multi-second
+// to multi-MINUTE latencies (measured in production: SET p95 ≈ 60s — the
+// Vercel function-abort cap, killed mid-pileup), plus a self-inflicted
+// Telegram 429 storm (N × doc-upload per burst).
+//
+// THE FIX: ONE runner per account. Writers mark the account pending and
+// await the ACTIVE round; the runner's trailing loop absorbs writes that
+// arrive mid-round (bounded rounds). N concurrent SETs → 1-2 sync rounds
+// TOTAL — the Telegram call cost of a burst collapses from O(N) to O(1).
+
+/** Active sync round per account (the single-flight runner promise). */
+const syncActive = new Map<string, Promise<boolean>>()
+/** Accounts with writes waiting to be included in the current/next round. */
+const syncPending = new Set<string>()
+const SYNC_MAX_TRAILING_ROUNDS = 6
+
+function syncRoundRunner(userId: string): Promise<boolean> {
+  let p!: Promise<boolean>
+  p = (async () => {
     let ok = false
-    do {
-      accountSyncDirty.delete(userId)
-      try {
-        ok = (await syncWithDeadline(userId)) !== null
-      } catch (err) {
-        console.error(`[store] scheduled account sync failed for ${userId}:`, err)
-        ok = false
+    try {
+      for (let round = 0; round < SYNC_MAX_TRAILING_ROUNDS; round++) {
+        // Sweep the pending flag at round START: any write that exists in
+        // memory now is necessarily included in this round's sync doc (the
+        // sync uploads the engine's full unsealed-op superset).
+        syncPending.delete(userId)
+        lastSyncStartAt.set(userId, Date.now())
+        try {
+          ok = (await syncWithDeadline(userId)) !== null
+        } catch (err) {
+          console.error(`[store] account sync failed for ${userId}:`, err)
+          ok = false
+        }
+        // No writes arrived mid-round → done. Else: one more round absorbs
+        // them (their awaiters ride THIS promise).
+        if (!syncPending.has(userId)) break
+        perfCount('sync:trailingRound')
       }
-    } while (accountSyncDirty.has(userId))
-    // Failure backstop (warm instances): a delayed re-run. API callers get
-    // durable:false and retry idempotently (primary path); this catches
-    // debounced-path failures (flood at +1s) without client involvement.
-    // Bounded at 3 (fresh budget per new write, reset above).
-    if (!ok) {
-      const retries = (accountSyncRetries.get(userId) ?? 0) + 1
-      accountSyncRetries.set(userId, retries)
-      if (retries <= 3) {
-        setTimeout(() => {
-          void runAccountSyncNow(userId)
-        }, 15000)
+      // Failure backstop (warm instances): a delayed re-run. API callers get
+      // durable:false and retry idempotently (primary path); this catches
+      // debounced-path failures (flood at +1s) without client involvement.
+      // Bounded at 3 (fresh budget per new write, reset in scheduleAccountSync).
+      if (!ok) {
+        const retries = (accountSyncRetries.get(userId) ?? 0) + 1
+        accountSyncRetries.set(userId, retries)
+        if (retries <= 3) {
+          setTimeout(() => {
+            void runAccountSyncNow(userId)
+          }, 15000)
+        }
+      } else {
+        accountSyncRetries.delete(userId)
       }
-    } else {
-      accountSyncRetries.delete(userId)
+    } finally {
+      lastSyncEndAt.set(userId, Date.now())
+      if (syncActive.get(userId) === p) syncActive.delete(userId)
     }
-    lastSyncEndAt.set(userId, Date.now())
     return ok
-  })().finally(() => {
-    accountSyncInFlight.delete(userId)
-  })
-  accountSyncInFlight.set(userId, p)
+  })()
+  syncActive.set(userId, p)
   return p
+}
+
+/**
+ * Await a sync that provably includes MY writes (recorded in memory before
+ * entry). Coalesces behind an in-flight round when one exists; starts a new
+ * round otherwise. Bounded: a pathological write-forever stream can chain at
+ * most a few rounds before we return honestly (the kv gate caps the wait).
+ */
+async function awaitSyncIncludingMine(userId: string): Promise<boolean> {
+  for (let round = 0; round < 4; round++) {
+    const active = syncActive.get(userId)
+    if (!active) return syncRoundRunner(userId)
+    // Wait for the active round (INCLUDING its trailing rounds — a write
+    // that lands mid-round rides the runner's own follow-up).
+    const ok = await active
+    // Our pending flag survived the round's start-sweep → our writes were
+    // NOT in that round; the runner either already picked them up in a
+    // trailing round (flag swept → return) or we loop and start one.
+    if (!syncPending.has(userId)) return ok
+    perfCount('sync:coalescedWait')
+  }
+  return false
+}
+
+function runAccountSyncNow(userId: string): Promise<boolean> {
+  syncPending.add(userId)
+  const active = syncActive.get(userId)
+  if (active) {
+    perfCount('sync:coalescedWait')
+    return active
+  }
+  return syncRoundRunner(userId)
 }
 
 /**
  * Await any pending (debounced or in-flight) account sync. Resolves true
  * when durable state was pinned. API mutations await this before responding.
+ * Single-flight coalesced: concurrent writers share ONE sync round.
  */
 export async function flushAccountSync(userId: string): Promise<boolean> {
   const t = accountSyncTimers.get(userId)
@@ -2691,24 +2816,9 @@ export async function flushAccountSync(userId: string): Promise<boolean> {
     clearTimeout(t)
     accountSyncTimers.delete(userId)
   }
-  // Direct deadline-bounded sync — NOT the coalescing dirty-waiter.
-  // Concurrent same-instance API writes must RACE (the pin protocol
-  // resolves races: verify + repair + content short-circuit) rather than
-  // SERIALIZE behind each other (that stacked 20s deadlines into
-  // multi-minute hangs). On failure, also schedule a background retry
-  // (the client's idempotent retry is the primary backstop).
-  lastSyncStartAt.set(userId, Date.now())
+  syncPending.add(userId)
   try {
-    const entry = await syncWithDeadline(userId)
-    if (!entry) {
-      try {
-        scheduleAccountSync(userId)
-      } catch {
-        /* best effort */
-      }
-      return false
-    }
-    return true
+    return await awaitSyncIncludingMine(userId)
   } finally {
     // Feed the after-hook skip-guard (see scheduleAccountSync): this flush
     // already synced everything written before it, so post-response hooks

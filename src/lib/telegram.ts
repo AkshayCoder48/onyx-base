@@ -21,6 +21,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
  * human-speed dashboard paths still use debounced background sync.
  */
 
+import { perfCount, perfLatency } from '@/lib/perf'
+
 const ENV_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const ENV_CHAT_ID = process.env.TELEGRAM_CHAT_ID || ''
 
@@ -225,6 +227,14 @@ export function notePacingThrottle(retryAfterSecs: number): void {
   }
 }
 
+function botMethodName(url: string): string {
+  try {
+    return new URL(url).pathname.split('/').pop() || 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
 async function breakerFetch(url: string, init?: RequestInit): Promise<Response> {
   if (Date.now() < breakerOpenUntil) return fakeFloodResponse()
   try {
@@ -277,9 +287,12 @@ interface BotJsonResponse {
  * still get one immediate retry via the catch below.
  */
 async function getBotJson(url: string): Promise<BotJsonResponse | null> {
+  perfCount(`tg:${botMethodName(url)}`)
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const t0 = Date.now()
       const res = await fetchWithTimeout(url)
+      perfLatency(`tg-rtt:${botMethodName(url)}`, Date.now() - t0)
       const data = (await res.json().catch(() => null)) as BotJsonResponse | null
       if (!data) return null
       if (data.ok) return data
@@ -303,13 +316,16 @@ async function getBotJson(url: string): Promise<BotJsonResponse | null> {
  * Used by pin/edit flows.
  */
 async function postBotJson(url: string, body: unknown): Promise<BotJsonResponse | null> {
+  perfCount(`tg:${botMethodName(url)}`)
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const t0 = Date.now()
       const res = await fetchWithTimeout(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
+      perfLatency(`tg-rtt:${botMethodName(url)}`, Date.now() - t0)
       const data = (await res.json().catch(() => null)) as BotJsonResponse | null
       if (!data) return null
       if (data.ok) return data
@@ -1050,44 +1066,102 @@ export interface AccountManifest {
  *   - V6 ref pin → the full index lives in a gzipped document; download it
  *     (cached — index docs are immutable per rev) and parse that.
  *   - V4 pin → legacy parse (mixed entries are fine inside either shape).
+ *
+ * Perf: `opts.fresh` (default true) reads the pin with a REAL getChat. With
+ * `{ fresh: false }` the 1.5s micro-cache serves read-freshness checks at
+ * zero RTT when the pin text is unchanged (identical text = identical index
+ * — the pin is edited in place, so text IS the rev).
  */
+export interface FetchAccountIndexOpts {
+  /** Read the pin fresh from Telegram (write paths). Default true. */
+  fresh?: boolean
+}
+
 export async function fetchAccountIndex(
   chatIdOverride?: string,
   botTokenOverride?: string,
   botApiBaseUrlOverride?: string,
+  opts?: FetchAccountIndexOpts,
 ): Promise<AccountIndex | null> {
   const chatId = chatIdOverride ?? ENV_CHAT_ID
   if (!isTelegramConfigured(chatId, botTokenOverride)) return null
   const apiBase = resolveApiBase(botTokenOverride, botApiBaseUrlOverride)
+  const chatKey = chatKeyFor(apiBase, chatId)
+  const fresh = opts?.fresh !== false
   try {
-    const chat = (await getBotJson(`${apiBase}/getChat?chat_id=${encodeURIComponent(chatId)}`)) as GetChatResult | null
-    if (!chat || !chat.ok || !chat.result) return null
+    const chat = await getChatJson(apiBase, chatId, { fresh })
+    if (!chat || !chat.ok || !chat.result) {
+      if (!fresh) return null
+      notePinCache(chatKey, chat, null, 0)
+      return null
+    }
     const pinned = chat.result.pinned_message
-    if (!pinned) return null
+    if (!pinned) {
+      if (!fresh) return null
+      notePinCache(chatKey, chat, null, 0)
+      return null
+    }
     // The index is a TEXT message (small). If the pin is a document, it's a
     // V3 full-state manifest — not ours.
     const text = pinned.text ?? null
-    if (!text) return null
-
-    // V6 Ultima / V7 Ignis pin (inline or ref mode).
-    if (text.startsWith(ACCOUNT_INDEX_MARKER_V6)) {
-      const json = text.slice(ACCOUNT_INDEX_MARKER_V6.length).trim()
-      let parsed = JSON.parse(json) as AccountIndex
-      if (parsed.mode === 'ref' && parsed.indexFileId) {
-        const docText = await fetchIndexDocument(parsed.indexFileId, botTokenOverride, botApiBaseUrlOverride)
-        if (!docText) return null
-        parsed = JSON.parse(docText) as AccountIndex
-      }
-      if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || !isIndexVersion(parsed.version)) return null
-      return parsed
+    if (!text) {
+      if (!fresh) return null
+      notePinCache(chatKey, chat, null, pinned.message_id)
+      return null
     }
 
-    // V4 pin (legacy — may carry a V7 body from the V6/V7-era marker choice).
-    if (!text.startsWith(ACCOUNT_INDEX_MARKER)) return null
-    const json = text.slice(ACCOUNT_INDEX_MARKER.length).trim()
-    const parsed = JSON.parse(json) as AccountIndex
-    if (parsed.cloudkv !== true || parsed.kind !== 'account-index' || !isIndexVersion(parsed.version)) return null
-    return parsed
+    // Micro-cache hit: same pin text ⇒ same index (docs are immutable per
+    // fileId; the text carries the fileIds). Zero extra RTTs.
+    const cached = pinCache.get(chatKey)
+    if (
+      cached &&
+      cached.pinMessageId === pinned.message_id &&
+      Date.now() - cached.at < PIN_CACHE_TTL_MS &&
+      cached.chat?.result?.pinned_message?.text === text
+    ) {
+      perfCount('cache:pinTextHit')
+      return cached.index
+    }
+
+    const parseIndexText = (raw: string): AccountIndex | null => {
+      if (raw.startsWith(ACCOUNT_INDEX_MARKER_V6)) {
+        const json = raw.slice(ACCOUNT_INDEX_MARKER_V6.length).trim()
+        try {
+          return JSON.parse(json) as AccountIndex
+        } catch {
+          return null
+        }
+      }
+      if (raw.startsWith(ACCOUNT_INDEX_MARKER)) {
+        const json = raw.slice(ACCOUNT_INDEX_MARKER.length).trim()
+        try {
+          return JSON.parse(json) as AccountIndex
+        } catch {
+          return null
+        }
+      }
+      return null
+    }
+
+    let parsed = parseIndexText(text)
+    if (parsed && parsed.mode === 'ref' && parsed.indexFileId) {
+      const docText = await fetchIndexDocument(parsed.indexFileId, botTokenOverride, botApiBaseUrlOverride)
+      if (!docText) {
+        if (!fresh) return null
+        notePinCache(chatKey, chat, null, pinned.message_id)
+        return null
+      }
+      try {
+        parsed = JSON.parse(docText) as AccountIndex
+      } catch {
+        parsed = null
+      }
+    }
+    const valid =
+      parsed && parsed.cloudkv === true && parsed.kind === 'account-index' && isIndexVersion(parsed.version)
+    const index = valid ? parsed : null
+    notePinCache(chatKey, chat, index, pinned.message_id)
+    return index
   } catch (err) {
     console.error('[telegram] fetchAccountIndex error:', err)
     return null
@@ -1109,12 +1183,13 @@ export async function fetchAccountIndexAllowEmpty(
 ): Promise<AccountIndex | null> {
   const strict = await fetchAccountIndex(chatIdOverride, botTokenOverride, botApiBaseUrlOverride)
   if (strict) return strict
-  // Distinguish "no pin" from "unreadable": one direct getChat.
+  // Distinguish "no pin" from "unreadable": one direct getChat (micro-cached:
+  // the strict fetch above just performed it — same tick, zero extra RTT).
   const chatId = chatIdOverride ?? ENV_CHAT_ID
   if (!isTelegramConfigured(chatId, botTokenOverride)) return null
   const apiBase = resolveApiBase(botTokenOverride, botApiBaseUrlOverride)
   try {
-    const chat = (await getBotJson(`${apiBase}/getChat?chat_id=${encodeURIComponent(chatId)}`)) as GetChatResult | null
+    const chat = await getChatJson(apiBase, chatId, { fresh: false })
     if (!chat || !chat.ok || !chat.result) return null
     const pinned = chat.result.pinned_message
     // Foreign pin (not ours, not absent) → null (anti-clobber).
@@ -1136,6 +1211,103 @@ export async function fetchAccountIndexAllowEmpty(
 const indexDocCache = new Map<string, { text: string; at: number }>()
 const INDEX_DOC_CACHE_TTL_MS = 10 * 60_000
 const INDEX_DOC_CACHE_MAX = 8
+
+// ─── getChat micro-cache + single-flight (read-freshness fast path) ──────────
+//
+// getChat is the pin-freshness primitive: auth slow path, maybeRehydrate,
+// the V7 sync, the pin edit, and the post-pin verify ALL call it. Without
+// deduplication, one HTTP request could fire 3-4 sequential getChats (each
+// a full Vercel↔Telegram RTT) — measured as the dominant cost of warm GETs.
+//
+// The index pin is edited IN PLACE (same message id, new text), so the pin
+// TEXT is the rev: identical text = identical index. We cache the parsed
+// index per (chat, pin text) for a short window (1.5s — the same freshness
+// window maybeRehydrate's 2s guard already accepts) and single-flight
+// concurrent getChats so N concurrent reads pay ONE RTT.
+//
+// Write paths (sync / migration / compaction / pin / verify) always pass
+// `fresh: true` (default) — they must see the pin as it is NOW.
+
+interface PinCacheEntry {
+  at: number
+  /** Last getChat result for this chat (null = unreadable/missing). */
+  chat: GetChatResult | null
+  /** Parsed index when the pin text is one of ours; else null. */
+  index: AccountIndex | null
+  /** Pinned message id (0 = none seen). */
+  pinMessageId: number
+}
+
+const PIN_CACHE_TTL_MS = Number(process.env.TELEGRAM_PIN_CACHE_TTL_MS ?? 1500)
+const pinCache = new Map<string, PinCacheEntry>()
+const PIN_CACHE_MAX = 4
+
+/** In-flight getChat dedupe (per chat key) — concurrent readers share ONE RTT. */
+const getChatInFlight = new Map<string, Promise<GetChatResult | null>>()
+
+function chatKeyFor(apiBase: string, chatId: string): string {
+  return `${apiBase}|${chatId}`
+}
+
+function notePinCache(
+  chatKey: string,
+  chat: GetChatResult | null,
+  index: AccountIndex | null,
+  pinMessageId: number,
+): void {
+  pinCache.set(chatKey, { at: Date.now(), chat, index, pinMessageId })
+  if (pinCache.size > PIN_CACHE_MAX) {
+    const oldest = pinCache.keys().next()
+    if (!oldest.done) pinCache.delete(oldest.value)
+  }
+}
+
+/** Drop the micro-cache for a chat (after we pin/edit the index ourselves). */
+function invalidatePinCache(apiBase: string, chatId: string): void {
+  pinCache.delete(chatKeyFor(apiBase, chatId))
+}
+
+async function getChatJson(
+  apiBase: string,
+  chatId: string,
+  opts?: { fresh?: boolean },
+): Promise<GetChatResult | null> {
+  const chatKey = chatKeyFor(apiBase, chatId)
+  if (!opts?.fresh) {
+    const hit = pinCache.get(chatKey)
+    if (hit && Date.now() - hit.at < PIN_CACHE_TTL_MS) {
+      perfCount('cache:pinMicroHit')
+      return hit.chat
+    }
+    const inFlight = getChatInFlight.get(chatKey)
+    if (inFlight) {
+      perfCount('cache:getChatShared')
+      return inFlight
+    }
+  }
+  const url = `${apiBase}/getChat?chat_id=${encodeURIComponent(chatId)}`
+  const p = (async () => (await getBotJson(url)) as GetChatResult | null)()
+  getChatInFlight.set(chatKey, p)
+  try {
+    return await p
+  } finally {
+    getChatInFlight.delete(chatKey)
+  }
+}
+
+/** The pinned message id last observed for a chat (sync passes it to the
+ * pin edit so the pin flow skips its discovery getChat — 1 RTT per write). */
+export function lastSeenPinMessageId(chatIdOverride?: string): number | null {
+  if (pinCache.size === 0) return null
+  const chatId = chatIdOverride ?? ENV_CHAT_ID
+  for (const [key, entry] of pinCache.entries()) {
+    if (key.endsWith(`|${chatId}`) && entry.chat?.ok && entry.pinMessageId > 0) {
+      return entry.pinMessageId
+    }
+  }
+  return null
+}
+
 
 async function fetchIndexDocument(
   fileId: string,
@@ -1182,11 +1354,22 @@ export function withIndexPinLock<T>(fn: () => Promise<T>): Promise<T> {
  * 3977), the full index is uploaded as a gzipped document and the pin text
  * carries only a constant-size pointer to it. Readers resolve both shapes.
  */
+export interface PinAccountIndexOpts {
+  /**
+   * Skip the pin-discovery getChat: the caller (the V7/V6 sync) fetched the
+   * index moments ago and knows which message holds the pin. Saves one full
+   * Telegram RTT per durable write. Falls back to the discovery flow when
+   * the direct edit fails (pin moved / deleted / foreign).
+   */
+  assumePinnedMessageId?: number
+}
+
 export async function pinAccountIndex(
   index: AccountIndex,
   chatIdOverride?: string,
   botTokenOverride?: string,
   botApiBaseUrlOverride?: string,
+  opts?: PinAccountIndexOpts,
 ): Promise<number | null> {
   const chatId = chatIdOverride ?? ENV_CHAT_ID
   if (!isTelegramConfigured(chatId, botTokenOverride)) return null
@@ -1229,6 +1412,30 @@ export async function pinAccountIndex(
       text = `${marker}\n${JSON.stringify(inline)}`
     }
     try {
+      // ── FAST PATH: direct edit on the known pin (−1 getChat RTT) ──────────
+      // The sync fetched the index (getChat) < 1s ago and passes the pin's
+      // message id. The edit itself is serialized by the index pin lock, so
+      // the id cannot go stale within this instance between fetch and edit.
+      if (opts?.assumePinnedMessageId) {
+        const editData = await postBotJson(`${apiBase}/editMessageText`, {
+          chat_id: chatId,
+          message_id: opts.assumePinnedMessageId,
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        })
+        if (editData?.ok) {
+          invalidatePinCache(apiBase, chatId)
+          return opts.assumePinnedMessageId
+        }
+        // "Message is not modified" = the pin already holds this content
+        // (converged retry / duplicate sync) — that IS success.
+        if (editData && /message is not modified/i.test(editData.description ?? '')) {
+          invalidatePinCache(apiBase, chatId)
+          return opts.assumePinnedMessageId
+        }
+        // Pin moved/deleted — fall through to discovery below.
+      }
       const chat = (await getBotJson(`${apiBase}/getChat?chat_id=${encodeURIComponent(chatId)}`)) as GetChatResult | null
       const pinned = chat?.result?.pinned_message
       const pinnedText = pinned?.text ?? null
@@ -1244,11 +1451,15 @@ export async function pinAccountIndex(
           parse_mode: 'HTML',
           disable_web_page_preview: true,
         })
-        if (editData?.ok) return pinned.message_id
+        if (editData?.ok) {
+          invalidatePinCache(apiBase, chatId)
+          return pinned.message_id
+        }
         // "Message is not modified" means the pin already holds exactly this
         // content (converged retry / duplicate sync) — that IS success. Without
         // this we fall through to send+pin spam on every duplicate sync.
         if (editData && /message is not modified/i.test(editData.description ?? '')) {
+          invalidatePinCache(apiBase, chatId)
           return pinned.message_id
         }
         // Flooded edit: STILL try the send+pin fallback below. Same-message
@@ -1273,6 +1484,7 @@ export async function pinAccountIndex(
         disable_notification: true,
       })
       if (!pinData?.ok) console.warn('[telegram] pinAccountIndex pinChatMessage failed:', pinData?.description)
+      invalidatePinCache(apiBase, chatId)
       return newMessageId
     } catch (err) {
       console.error('[telegram] pinAccountIndex error:', err)

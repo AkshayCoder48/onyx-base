@@ -1,0 +1,58 @@
+{
+  "label": "BEFORE",
+  "base": "https://onyxbase-chi.vercel.app",
+  "timestamp": "2026-12-05T02:42:27.133Z",
+  "firstGet": {
+    "ms": 3342,
+    "status": 404,
+    "ok": false
+  },
+  "warmGet": {
+    "n": 0,
+    "avg": null,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": null
+  },
+  "distinctGet": {
+    "n": 20,
+    "avg": 298,
+    "p50": 286,
+    "p95": 377,
+    "p99": 377,
+    "max": 377
+  },
+  "set": {
+    "n": 20,
+    "avg": 8308,
+    "p50": 5133,
+    "p95": 59931,
+    "p99": 59931,
+    "max": 59931
+  },
+  "readAfterWrite": {
+    "n": 3,
+    "avg": 303,
+    "p50": 280,
+    "p95": 357,
+    "p99": 357,
+    "max": 357
+  },
+  "delete": {
+    "n": 6,
+    "avg": 1835,
+    "p50": 1886,
+    "p95": 2258,
+    "p99": 2258,
+    "max": 2258
+  },
+  "errors": [
+    "GET status=404",
+    "GET status=404",
+    "GET status=404",
+    "GET status=404",
+    "GET status=404"
+  ],
+  "errorCount": 20
+}

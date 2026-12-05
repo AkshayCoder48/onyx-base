@@ -1,0 +1,123 @@
+{
+  "label": "BEFORE",
+  "app": "http://127.0.0.1:3101",
+  "mock": "http://127.0.0.1:4011",
+  "rtt": "simulated 250ms",
+  "timestamp": "2026-12-05T03:16:07.496Z",
+  "registerMs": 1777,
+  "firstSet": {
+    "ms": 1776,
+    "status": 200,
+    "durable": true
+  },
+  "firstSetTgCalls": {
+    "getChat": 6,
+    "sendDocument": 2,
+    "sendMessage": 1,
+    "editMessageText": 2,
+    "deleteMessage": 1
+  },
+  "seedViaMset": false,
+  "getHit": {
+    "n": 100,
+    "avg": 28,
+    "p50": 13,
+    "p95": 108,
+    "p99": 302,
+    "max": 302,
+    "errors": 0,
+    "tg": {
+      "getChat": 11,
+      "sendDocument": 1,
+      "editMessageText": 1,
+      "deleteMessage": 2
+    }
+  },
+  "getMiss": {
+    "n": 20,
+    "avg": 15,
+    "p50": 8,
+    "p95": 79,
+    "p99": 79,
+    "max": 79,
+    "tg": {}
+  },
+  "set": {
+    "n": 30,
+    "avg": 1589,
+    "p50": 1768,
+    "p95": 1773,
+    "p99": 1773,
+    "max": 1773,
+    "durable": 30,
+    "durableRate": 1,
+    "errors": 0,
+    "tg": {
+      "getChat": 196,
+      "sendDocument": 49,
+      "editMessageText": 49,
+      "deleteMessage": 48
+    }
+  },
+  "mget": {
+    "unavailable": true
+  },
+  "mset": {
+    "unavailable": true
+  },
+  "concurrentGet": {
+    "n": 100,
+    "avg": 373,
+    "p50": 349,
+    "p95": 713,
+    "p99": 872,
+    "max": 872,
+    "workers": 20,
+    "each": 5,
+    "errors": 0,
+    "tg": {
+      "getChat": 7,
+      "deleteMessage": 1
+    }
+  },
+  "concurrentSet": {
+    "n": 100,
+    "avg": 9336,
+    "p50": 10086,
+    "p95": 10132,
+    "p99": 11106,
+    "max": 11106,
+    "durable": 100,
+    "durableRate": 1,
+    "tg": {
+      "getChat": 392,
+      "sendDocument": 100,
+      "editMessageText": 100,
+      "deleteMessage": 99,
+      "getFile": 80
+    }
+  },
+  "readAfterWrite": {
+    "n": 15,
+    "avg": 157,
+    "p50": 270,
+    "p95": 281,
+    "p99": 281,
+    "max": 281,
+    "seen": 15,
+    "rate": 1
+  },
+  "delete": {
+    "n": 10,
+    "avg": 1695,
+    "p50": 1772,
+    "p95": 1778,
+    "p99": 1778,
+    "max": 1778
+  },
+  "finalVerify": {
+    "status": 404,
+    "found": 0,
+    "expected": 40
+  }
+}

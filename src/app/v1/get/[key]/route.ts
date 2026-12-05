@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { getKeyWithRehydrate } from '@/lib/kv'
 import { resolveRequestId } from '@/lib/request-id'
+import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
 
@@ -27,9 +28,17 @@ export async function GET(
 ) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
+  const p = perfStart()
   const { key } = await params
 
   const done = (res: Response): Response => {
+    const durationMs = Date.now() - start
+    perfLatency('op:v1.get', durationMs)
+    try {
+      res.headers.set('Server-Timing', p.serverTiming())
+    } catch {
+      /* immutable-header runtimes: skip the header, keep the log */
+    }
     console.log(
       JSON.stringify({
         t: new Date().toISOString(),
@@ -37,15 +46,18 @@ export async function GET(
         route: '/v1/get',
         method: 'GET',
         status: res.status,
-        durationMs: Date.now() - start,
+        durationMs,
         operation: 'v1.get',
         key: key.slice(0, 120),
+        perf: p.report(),
       }),
     )
     return res
   }
 
+  p.span('auth')
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  p.end('auth')
   if ('errorResponse' in auth) return done(auth.errorResponse)
   const user = auth.user
 
@@ -54,7 +66,9 @@ export async function GET(
   const z = authorize(user, req, { scope: 'read', collection })
   if (!z.ok) return done(authorizeFailResponse(z))
 
+  p.span('op')
   const record = await getKeyWithRehydrate(user, key, collection)
+  p.end('op')
   if (!record) {
     return done(fail(`Key "${key}" not found in collection "${collection}".`, 404))
   }

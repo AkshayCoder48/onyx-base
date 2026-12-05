@@ -1436,3 +1436,23 @@ Migration: keep V4 running, set the client's `ONYXBASE_V5_URL`, run
 `POST /api/v5/admin/migrate {"source":{"baseUrl":"<v4-url>","apiKey":"<key>"}}`,
 verify, then retire V4 hot paths at your leisure. Rollback = unset
 `ONYXBASE_V5_URL`.
+
+---
+
+## Performance ("Swift" release)
+
+Reads and writes were overhauled end-to-end: single-flight sync coalescing
+(concurrent write bursts pay O(1) instead of O(N) Telegram calls), a ≤1.5s
+pin micro-cache (warm reads pay zero Telegram round trips), lazy cold-segment
+loading, a 4-round-trip durable write path, and new batch endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/mget` | Multi-key GET — up to 100 keys, one round trip, order-preserving, per-key `found` flags |
+| `POST /v1/mset` | Multi-key SET — up to 100 entries, ONE merged durability sync for the whole batch |
+| `GET /api/dashboard/diagnostics/perf` | Live per-op p50/p95/p99, Telegram RTT distributions, cache + coalescing stats (admin key) |
+
+Every v1 response carries a standard `Server-Timing` header. Measured
+before/after, methodology and the deployment runbook: **[docs/performance.md](docs/performance.md)**.
+Local benchmark rig: `scripts/perf/` (mock Telegram with configurable RTT +
+audit counters, benchmark + reliability suites).

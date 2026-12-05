@@ -342,9 +342,11 @@ export async function authenticate(
     const idx = await fetchFreshIndex()
     if (idx) {
       // V4: iterate accounts, fetch each manifest, retry the key lookup after each.
+      // (rehydrateAccountFromTelegram reuses THIS index — the duplicate
+      // getChat + index-doc download per cold request was pure redundancy.)
       let searchedAny = false
       for (const entry of Object.values(idx.accounts)) {
-        const r = await rehydrateAccountFromTelegram(entry.userId)
+        const r = await rehydrateAccountFromTelegram(entry.userId, idx)
         if (r.attempted && !r.error) searchedAny = true
         result = findUserByApiKey(token)
         if (result) {

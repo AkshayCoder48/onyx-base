@@ -3,6 +3,7 @@ import { authenticateOrRespond, authorize, authorizeFailResponse, coerceValue, f
 import { lastThrottleInfo } from '@/lib/telegram'
 import { setKey } from '@/lib/kv'
 import { resolveRequestId } from '@/lib/request-id'
+import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
 
@@ -78,14 +79,24 @@ function sweepIdemStore(now: number): void {
 export async function POST(req: NextRequest) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
+  const p = perfStart()
   // Key NAME only (non-sensitive metadata, truncated) — never the value,
   // never the bearer key, never auth headers. `idemLogKey` is the validated
   // client Idempotency-Key ([A-Za-z0-9._-] only — no secret shapes possible).
   let keyName: string | undefined
   let idemLogKey: string | undefined
 
-  // One structured completion line per request (PRD §34 observability).
+  // One structured completion line per request (PRD §34 observability) with
+  // a per-phase `perf` breakdown (PRD §11) + a standard `Server-Timing`
+  // response header (auth / op / total).
   const done = (res: Response): Response => {
+    const durationMs = Date.now() - start
+    perfLatency('op:v1.set', durationMs)
+    try {
+      res.headers.set('Server-Timing', p.serverTiming())
+    } catch {
+      /* immutable-header runtimes: skip the header, keep the log */
+    }
     console.log(
       JSON.stringify({
         t: new Date().toISOString(),
@@ -93,16 +104,19 @@ export async function POST(req: NextRequest) {
         route: '/v1/set',
         method: 'POST',
         status: res.status,
-        durationMs: Date.now() - start,
+        durationMs,
         operation: 'v1.set',
         ...(keyName ? { key: keyName.slice(0, 120) } : {}),
         ...(idemLogKey ? { idemKey: idemLogKey.slice(0, 120) } : {}),
+        perf: p.report(),
       }),
     )
     return res
   }
 
+  p.span('auth')
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  p.end('auth')
   if ('errorResponse' in auth) return done(auth.errorResponse)
   const user = auth.user
 
@@ -199,12 +213,14 @@ export async function POST(req: NextRequest) {
 
     // If value already came typed (JSON), keep it; else coerce from string.
     const isRawString = typeof body.value === 'string'
+    p.span('op')
     const result = await setKey(user, {
       key,
       collection,
       source: 'api',
       json: isRawString ? coerceValue(body.value as string).value : body.value,
     })
+    p.end('op')
 
     const durable = result.durable === true
     // On failure, hand the client Telegram's own throttle (if observed on

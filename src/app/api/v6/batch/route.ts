@@ -1,7 +1,8 @@
 import { withApiHandler } from '@/lib/with-api-handler'
-import { authorize, type ApiKeyScope } from '@/lib/auth'
+import { authorize, coerceValue, type ApiKeyScope } from '@/lib/auth'
 import { readJson } from '@/lib/v6'
-import { getKeyWithRehydrate, setKey, deleteKey, listKeysWithRehydrate } from '@/lib/kv'
+import { getKeyWithRehydrate, setKeysBulk, deleteKey, listKeysWithRehydrate } from '@/lib/kv'
+import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
 
@@ -23,6 +24,12 @@ export const runtime = 'nodejs'
  * set needs `write`, delete needs `delete` (plus collection allow-lists and
  * byte quotas). This is the assistant's low-invocation transport: a
  * multi-step plan costs ONE function invocation instead of N.
+ *
+ * PERF (overhaul): all `set` ops in one batch are applied with ONE merged
+ * durability sync (setKeysBulk: N upserts → one sync doc upload → one pin →
+ * one verify) instead of N sequential per-key syncs — the Telegram call cost
+ * of a write burst collapses from O(N) to O(1), and the index pin is
+ * contended once instead of N times.
  */
 export const POST = withApiHandler({
   operation: 'v6.batch',
@@ -40,7 +47,12 @@ export const POST = withApiHandler({
       return ctx.fail('Too many ops (max 25 per batch).', 400)
     }
 
+    const p = perfStart()
     const results: Array<Record<string, unknown>> = []
+    /** Indices into `results` that belong to deferred set-ops (executed as
+     * one merged bulk write at the end of the pass). */
+    const pendingSetIdx: number[] = []
+    const pendingSetEntries: Array<{ key: string; value: unknown; collection: string }> = []
 
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i] as Record<string, unknown>
@@ -97,18 +109,16 @@ export const POST = withApiHandler({
           const records = await listKeysWithRehydrate(user, collection === 'default' ? undefined : collection)
           results.push({ ok: true, records, count: records.length })
         } else if (kind === 'set') {
+          // DEFERRED: collected into ONE merged bulk write (single sync).
           const isPlainObject =
             op.value !== null && typeof op.value === 'object' && !Array.isArray(op.value)
-          const record = await setKey(user, {
-            key,
-            collection,
-            // Objects/arrays pass through typed; everything else as raw (the
-            // same coercion the v1 dashboard POST applies).
-            json: isPlainObject || Array.isArray(op.value) ? op.value : undefined,
-            raw: isPlainObject || Array.isArray(op.value) ? undefined : String(op.value ?? ''),
-            source: 'v6-batch',
-          })
-          results.push({ ok: true, record })
+          const value =
+            isPlainObject || Array.isArray(op.value)
+              ? op.value
+              : coerceValue(String(op.value ?? '')).value
+          pendingSetEntries.push({ key, value, collection })
+          pendingSetIdx.push(results.length)
+          results.push({ ok: true }) // placeholder — replaced by the bulk result
         } else if (kind === 'delete') {
           const res = await deleteKey(user, key, collection, 'v6-batch')
           results.push({ ok: true, ...res })
@@ -122,7 +132,37 @@ export const POST = withApiHandler({
       }
     }
 
-    ctx.log({ op: 'v6.batch', count: ops.length, ok: results.filter((r) => r.ok).length })
+    // ── merged execution of the deferred set-ops (ONE durability sync) ──────
+    if (pendingSetEntries.length > 0) {
+      try {
+        const bulk = await setKeysBulk(user, pendingSetEntries, 'v6-batch')
+        for (let j = 0; j < pendingSetIdx.length; j++) {
+          const r = bulk.results[j]
+          const idx = pendingSetIdx[j]
+          if (r && r.ok) {
+            results[idx] = { ok: true, record: r.record, durable: bulk.durable }
+          } else {
+            results[idx] = { ok: false, error: r?.error ?? 'set failed', code: 'op_error' }
+          }
+        }
+      } catch (err) {
+        for (const idx of pendingSetIdx) {
+          results[idx] = {
+            ok: false,
+            error: err instanceof Error ? err.message : 'bulk set failed',
+            code: 'op_error',
+          }
+        }
+      }
+    }
+
+    perfLatency('op:v6.batch', p.totalMs())
+    ctx.log({
+      op: 'v6.batch',
+      count: ops.length,
+      ok: results.filter((r) => r.ok).length,
+      perf: p.report(),
+    })
 
     return ctx.ok({ results })
   },

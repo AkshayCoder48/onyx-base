@@ -15,6 +15,7 @@ import {
 import {
   upsertRecord,
   upsertRecordsBulk,
+  findRecord,
   findRecordAsync,
   deleteRecord,
   listRecordsAsync,
@@ -23,6 +24,7 @@ import {
   resolveBotToken,
   resolveBotApiBaseUrl,
   maybeRehydrateAccount,
+  backgroundFreshenAccount,
   flushAccountSync,
   offloadLargeRecordValue,
   LARGE_VALUE_THRESHOLD_BYTES,
@@ -221,27 +223,186 @@ export async function getKey(
 
 /**
  * Get a single key with read-your-writes recovery across serverless
- * instances — refresh-FIRST, not just on miss. A local HIT may be a STALE
- * version (another instance updated the key and pinned a newer rev):
- * returning it without checking hides cross-instance updates essentially
- * forever (proven live: OTP emailed-flags never became visible, so resends
- * re-mailed instead of answering alreadySent). maybeRehydrateAccount is
- * rev-aware (~1 getChat when fresh, manifest download only when the pinned
- * rev advanced) and guard-throttled (1 refresh / 2s / account / instance),
- * so freshness costs ~0.5s per GET, not a download storm. On a cold
- * instance the same refresh pulls the manifest before a lookup that would
- * otherwise 404 — the read-your-writes recovery this always had.
+ * instances — HIT PATH IS NON-BLOCKING (perf overhaul).
+ *
+ * A local hit returns from engine memory IMMEDIATELY (single-digit ms); the
+ * cross-instance freshness check runs DETACHED (backgroundFreshenAccount:
+ * micro-cached getChat, 2s guard) so warm GETs pay zero Telegram RTTs.
+ *
+ * A local MISS still BLOCKS on a FRESH rehydrate (bypasses guard + micro-cache)
+ * and retries before answering 404 — this is the read-your-writes net that
+ * makes a write pinned milliseconds ago on ANOTHER instance visible here
+ * (the old OTP emailed-flag bug). Fresh misses are rate-limited (750ms) so
+ * polling a genuinely-missing key cannot stampede getChat.
  */
 export async function getKeyWithRehydrate(
   user: AuthenticatedUser,
   key: string,
   collection = 'default',
 ): Promise<RecordView | null> {
-  // Best-effort freshness: skipped by the guard under bursts, fails open
-  // to local state under floods — never throws, never blocks long.
-  await maybeRehydrateAccount(user.userId)
   const rec = await getKey(user, key, collection)
+  if (rec) {
+    // Non-blocking freshness: another instance may have updated this key;
+    // the next request sees it (≤2s window — same staleness the old blocking
+    // guard already accepted, now off the request path).
+    backgroundFreshenAccount(user.userId)
+    return rec
+  }
+  // Miss: blocking FRESH rehydrate + retry (read-your-writes across instances).
+  const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
+  if (rehydrated) {
+    return getKey(user, key, collection)
+  }
   return rec
+}
+
+// ─── Multi-key operations: MGET / MSET (perf overhaul Phase 3/4/8) ──────────
+
+export interface MgetResultItem {
+  key: string
+  collection: string
+  found: boolean
+  value?: unknown
+  type?: string
+  updatedAt?: string
+}
+
+function mgetItemView(
+  key: string,
+  collection: string,
+  rec: { value: string; valueType: string; updatedAt: string },
+): MgetResultItem {
+  let parsed: unknown = rec.value
+  try {
+    parsed = JSON.parse(rec.value)
+  } catch {
+    /* keep raw */
+  }
+  return { key, collection, found: true, value: parsed, type: rec.valueType, updatedAt: rec.updatedAt }
+}
+
+/**
+ * Multi-key GET (MGET): ONE request, N lookups, at most ONE fresh-rehydrate
+ * retry pass for collectively-missing keys. Preserves the caller's key order
+ * and reports missing keys PER-KEY (found:false) — never 404s the whole
+ * batch. Large-value refs resolve transparently (same as single GET).
+ *
+ * Perf: N separate /v1/get calls cost N HTTP round trips + N auth lookups +
+ * up to N freshness getChats; this costs one of each.
+ */
+export async function mgetKeys(
+  user: AuthenticatedUser,
+  keys: string[],
+  collection = 'default',
+): Promise<MgetResultItem[]> {
+  const results: MgetResultItem[] = []
+  const missingIdx: number[] = []
+  for (let i = 0; i < keys.length; i++) {
+    const rec = await findRecordAsync(user.dbUserId, collection, keys[i])
+    if (!rec) {
+      missingIdx.push(i)
+      results.push({ key: keys[i], collection, found: false })
+      continue
+    }
+    if (rec.valueRef?.fileId) {
+      const view = await getKey(user, keys[i], collection)
+      if (view) {
+        results.push({
+          key: keys[i],
+          collection,
+          found: true,
+          value: view.value,
+          type: view.valueType,
+          updatedAt: view.updatedAt,
+        })
+      } else {
+        missingIdx.push(i)
+        results.push({ key: keys[i], collection, found: false })
+      }
+      continue
+    }
+    results.push(mgetItemView(keys[i], collection, rec))
+  }
+  if (missingIdx.length > 0) {
+    // Collective miss recovery: ONE fresh rehydrate for the whole batch, then
+    // a retry pass over just the missing keys (750ms-guarded — same net as
+    // the single-key miss path).
+    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
+    if (rehydrated) {
+      for (const i of missingIdx) {
+        const rec = await findRecordAsync(user.dbUserId, collection, keys[i])
+        if (rec && !rec.valueRef?.fileId) {
+          results[i] = mgetItemView(keys[i], collection, rec)
+        }
+      }
+    }
+  }
+  await logAction(user, 'mget', keys[0] ?? null, `${keys.length} keys, collection=${collection}`, 'api')
+  return results
+}
+
+export interface BulkSetEntry {
+  key: string
+  /** Typed JSON value (same coercion surface as /v1/set body.value). */
+  value: unknown
+  collection?: string
+}
+
+export interface BulkSetResultItem {
+  key: string
+  collection: string
+  ok: boolean
+  error?: string
+  record?: RecordView
+}
+
+/**
+ * Multi-key SET (MSET): N upserts in memory + ONE merged durability sync
+ * (one sync doc upload + one pin + one verify for the whole batch — the
+ * single-flight coalescing runner). N separate /v1/set calls would each run
+ * their own multi-RTT sync and contend on the index pin; this collapses the
+ * Telegram cost of a burst from O(N) to O(1).
+ *
+ * Idempotent (upsert by collection+key) — safe to retry the whole batch when
+ * durable=false. Per-entry errors (bad key shape) never abort the batch.
+ */
+export async function setKeysBulk(
+  user: AuthenticatedUser,
+  entries: BulkSetEntry[],
+  source = 'api',
+): Promise<{ results: BulkSetResultItem[]; durable: boolean }> {
+  const inputs: ImportInput[] = []
+  const results: BulkSetResultItem[] = []
+  for (const e of entries) {
+    const key = String(e?.key ?? '').trim()
+    const collectionName = String(e?.collection || 'default')
+    if (!key) {
+      results.push({
+        key: String(e?.key ?? ''),
+        collection: collectionName,
+        ok: false,
+        error: '`key` is required and must be a non-empty string.',
+      })
+      continue
+    }
+    inputs.push({ key, collection: collectionName, json: e.value })
+    results.push({ key, collection: collectionName, ok: true })
+  }
+  const { durable } = await importRecords(user, inputs, source)
+  // Build per-entry record views from memory (findRecord is an O(log n)
+  // engine lookup — no Telegram).
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i]
+    if (!r.ok) continue
+    const rec = findRecord(user.dbUserId, r.collection, r.key)
+    if (!rec) {
+      r.ok = false
+      r.error = 'record missing after upsert'
+      continue
+    }
+    r.record = toView(rec)
+  }
+  return { results, durable }
 }
 
 export interface ImportInput {
@@ -383,7 +544,7 @@ export async function deleteKey(
   await findRecordAsync(user.dbUserId, collection, key).catch(() => undefined)
   let removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
   if (!removed) {
-    const rehydrated = await maybeRehydrateAccount(user.userId)
+    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
     if (rehydrated) {
       removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
     }
@@ -413,18 +574,21 @@ export async function listKeys(
 }
 
 /**
- * List keys with read-your-writes recovery + freshness. A non-empty local
- * view may still be STALE (another instance wrote since we hydrated), so we
- * always offer a refresh: maybeRehydrateAccount is rev-aware and
- * guard-throttled, costing ~1 getChat when fresh and a manifest download
- * only when the pinned rev actually advanced.
+ * List keys with read-your-writes recovery. Same shape as
+ * getKeyWithRehydrate: a non-empty local view returns immediately (freshness
+ * refresh detached); an EMPTY view blocks on a fresh rehydrate before
+ * answering — a cold instance must not list 0 records that exist durably.
  */
 export async function listKeysWithRehydrate(
   user: AuthenticatedUser,
   collection?: string,
 ): Promise<RecordView[]> {
   let records = await listKeys(user, collection)
-  const rehydrated = await maybeRehydrateAccount(user.userId)
+  if (records.length > 0) {
+    backgroundFreshenAccount(user.userId)
+    return records
+  }
+  const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
   if (!rehydrated) return records
   records = await listKeys(user, collection)
   return records
@@ -432,16 +596,22 @@ export async function listKeysWithRehydrate(
 
 /**
  * Export every record (optionally scoped to a collection) as a JSON object.
- * Same always-refresh recovery as list, so instances never export stale
- * partial state while another instance holds newer writes.
+ * Same hit-path-non-blocking recovery as list: non-empty exports return
+ * from memory with a detached freshness refresh; empty exports block on a
+ * fresh rehydrate (a cold instance must not export {} while durable records
+ * exist on Telegram).
  */
 export async function exportData(
   user: AuthenticatedUser,
   collection?: string,
 ): Promise<Record<string, unknown>> {
   let records = await listKeys(user, collection)
-  const rehydrated = await maybeRehydrateAccount(user.userId)
-  if (rehydrated) records = await listKeys(user, collection)
+  if (records.length === 0) {
+    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
+    if (rehydrated) records = await listKeys(user, collection)
+  } else {
+    backgroundFreshenAccount(user.userId)
+  }
   const out: Record<string, unknown> = {}
   for (const r of records) {
     const bucket = r.collection === 'default' ? '' : `${r.collection}.`

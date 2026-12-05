@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+export {}
 /** Inspect the Telegram durable layer directly: pinned V4 account index,
  * per-account manifests, and count FileRecords matching test patterns.
  * Run: bun scripts/inspect-durable.ts
