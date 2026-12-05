@@ -12,7 +12,8 @@
  */
 export {}
 
-const BASE = `http://127.0.0.1:${process.argv[2] || 3100}`
+const argBase = process.argv[2] || '3100'
+const BASE = argBase.startsWith('http') ? argBase : `http://127.0.0.1:${argBase}`
 const KEY = process.argv[3] || ''
 const LABEL = process.argv[4] || 'size'
 const STRESS = process.argv[5] === '1'
