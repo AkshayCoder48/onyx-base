@@ -1,8 +1,8 @@
 /**
- * Onyx Base — V6 Ultima pure manifest-merge utilities.
+ * Onyx Base — legacy V6 pure manifest-merge utilities.
  *
  * Extracted verbatim from data-store.ts so the V6 chat engine
- * (src/lib/v6/chat.ts) can merge manifests WITHOUT importing the store
+ * (src/lib/v7/legacy-chat.ts) can merge manifests WITHOUT importing the store
  * module (data-store imports the chat engine for sync routing — keeping
  * this direction one-way avoids a module cycle). Everything in here is
  * pure: no store access, no Telegram calls, no side effects.

@@ -1742,7 +1742,7 @@ function AdminsView() {
 }
 
 /* ===================================================================
- *  Storage tab — per-account manifest status (V6 Ultima chat store).
+ *  Storage tab — per-account manifest status (legacy V6 chat store).
  * =================================================================== */
 
 interface ManifestAccount {
@@ -1750,7 +1750,7 @@ interface ManifestAccount {
   isSystem: boolean
   name: string | null
   email: string | null
-  /** 7 = V7 Ignis LSM-Tree; 6 = V6 Ultima chunked+delta; 4 = legacy single manifest. */
+  /** 7 = V7 Ignis LSM-Tree; 6 = legacy V6 chunked+delta; 4 = legacy single manifest. */
   format?: number
   messageId: number
   bytes: number
@@ -1864,7 +1864,7 @@ function StorageTab() {
                     </Badge>
                   ) : v6Mode ? (
                     <Badge className="bg-primary/15 text-primary border-primary/30 hover:bg-primary/15 font-mono text-[10px] uppercase tracking-wider">
-                      V6 Ultima Chat
+                      Legacy V6 Chat
                     </Badge>
                   ) : v4Mode ? (
                     <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/15 font-mono text-[10px] uppercase tracking-wider">

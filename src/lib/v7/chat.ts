@@ -16,7 +16,7 @@
  *              segment refs, the per-collection counters and the collection
  *              drops. A durable write uploads ONLY this document, then edits
  *              the pinned index: ~4 small Bot API calls, sub-second at ANY
- *              account size — same cost profile as V6 Ultima.
+ *              account size — same cost profile as legacy V6.
  *
  *   index      the pinned message maps userId → entry. The V7 entry is
  *              compact ({format: 7, messageId, fileId of the sync doc,
@@ -58,8 +58,8 @@ import {
   type AccountIndex,
   type AccountManifest,
 } from '@/lib/telegram'
-import { mergeAccountManifests, asArray } from '@/lib/v6/merge'
-import { fetchV6StateForMigration, clearV6PendingOps } from '@/lib/v6/chat'
+import { mergeAccountManifests, asArray } from '@/lib/v7/legacy-merge'
+import { fetchLegacyV6StateForMigration, clearLegacyV6PendingOps } from '@/lib/v7/legacy-chat'
 import {
   compositeKey,
   encodeLiveRecord,
@@ -393,9 +393,9 @@ async function migrateToV7(
   // 2. Converge with the durable remote state (V6 or V4) — never clobber.
   let merged = local
   if (entry && isV6Entry(entry)) {
-    const v6state = await fetchV6StateForMigration(entry as AccountEntryV6)
-    if (!v6state) return null
-    merged = mergeAccountManifests(local, v6state.manifest, a.tombstoneTtlMs)
+    const legacyState = await fetchLegacyV6StateForMigration(entry as AccountEntryV6)
+    if (!legacyState) return null
+    merged = mergeAccountManifests(local, legacyState.manifest, a.tombstoneTtlMs)
   } else if (entry) {
     const v4 = await fetchAccountManifest((entry as { fileId: string }).fileId)
     if (!v4) return null
@@ -479,7 +479,7 @@ async function migrateToV7(
   // 5. Success: the engine owns the records — purge them from store.records
   //    and drop any V6 pending ops (their content is folded into segments).
   a.purgeLocalRecords(userId)
-  clearV6PendingOps(userId)
+  clearLegacyV6PendingOps(userId)
   docCacheSet(sent.fileId, doc)
   hydratedDoc.add(userId)
   lastSyncDocFileId.set(userId, cur.fileId)

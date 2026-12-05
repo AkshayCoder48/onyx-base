@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticate, ok, fail } from '@/lib/auth'
-import { v6Ok } from '@/lib/v6'
+import { v7Ok } from '@/lib/v7'
 import { listCollections, createCollectionName, resolveChatId } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   if (!user) return fail('Unauthorized.', 401)
 
   const collections = listCollections(user.dbUserId)
-  return v6Ok({
+  return v7Ok({
     collections: collections.map((c) => ({
       id: c.name, // collections are derived; use name as id
       name: c.name,

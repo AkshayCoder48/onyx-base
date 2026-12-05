@@ -1,14 +1,14 @@
 /**
- * Onyx Base — V6 Ultima server primitives.
+ * Onyx Base — V7 Ignis server primitives.
  *
- * V6 Ultima is the "nearly instant" access architecture:
+ * V7 Ignis is the "nearly instant" access architecture:
  *
  *   1. ETag/304 revalidation on dashboard reads — when nothing changed, the
  *      server answers with an empty 304 instead of the full payload. That is
  *      the fastest possible round trip (no body, no serialization cost on
  *      the wire) and it is what makes repeated navigations feel instant.
  *
- *   2. /api/v6/boot — ONE request that returns everything the dashboard
+ *   2. /api/v7/boot — ONE request that returns everything the dashboard
  *      needs at boot (session, records, stats, analytics, collections,
  *      api keys, share tokens, recent logs). One function invocation instead
  *      of eight parallel ones — less cold-start amplification, less CPU.
@@ -16,7 +16,7 @@
  *      current the server replies 304 and the client boots fully instantly
  *      from localStorage with ZERO parse cost.
  *
- *   3. /api/v6/batch — multiple operations in one round trip (used by the
+ *   3. /api/v7/batch — multiple operations in one round trip (used by the
  *      assistant and power flows to keep function invocations low).
  *
  * Correctness note on ETags: the tag is a SHA-256 of the exact response
@@ -46,17 +46,17 @@ function sortValue(value: unknown): unknown {
 }
 
 /**
- * Strong ETag for a payload: `"v6-<16 hex chars>"`.
+ * Strong ETag for a payload: `"v7-<16 hex chars>"`.
  * Computed over the *canonical* serialization so semantically identical
  * payloads (differing only in key order) share a tag.
  */
 export function etagFor(payload: unknown): string {
   const hash = crypto.createHash('sha256').update(stableJson(payload)).digest('hex')
-  return `"v6-${hash.slice(0, 16)}"`
+  return `"v7-${hash.slice(0, 16)}"`
 }
 
 /** Cache policy for authenticated dashboard reads: always revalidate, enable 304s. */
-export const V6_CACHE_CONTROL = 'private, no-cache, must-revalidate'
+export const V7_CACHE_CONTROL = 'private, no-cache, must-revalidate'
 
 /**
  * Build a 200 response with ETag headers — or a 304 when the client's
@@ -68,11 +68,11 @@ export const V6_CACHE_CONTROL = 'private, no-cache, must-revalidate'
  * `records.records`, …) keeps working unchanged. The ETag covers only the
  * payload (the `ok` envelope is constant).
  */
-export function v6Ok(payload: unknown, ifNoneMatch: string | null, status = 200): Response {
+export function v7Ok(payload: unknown, ifNoneMatch: string | null, status = 200): Response {
   const etag = etagFor(payload)
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'Cache-Control': V6_CACHE_CONTROL,
+    'Cache-Control': V7_CACHE_CONTROL,
     ETag: etag,
     Vary: 'Authorization',
   }

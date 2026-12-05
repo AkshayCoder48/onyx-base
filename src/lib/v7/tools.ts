@@ -4,7 +4,7 @@
  * Onyx Base — Assistant V2 tool catalog (100% client-side).
  *
  * Every capability of the dashboard is exposed as a tool the in-browser
- * agent can call. Read tools prefer the V6 Ultima cache (zero server CPU
+ * agent can call. Read tools prefer the V7 Ignis cache (zero server CPU
  * when the data is fresh); mutations run through the same REST endpoints
  * the UI uses — nothing server-side knows an assistant exists.
  *
@@ -14,7 +14,7 @@
 
 import type { QueryClient } from '@tanstack/react-query'
 import type { RecordView } from '@/lib/api'
-import { optimisticSetRecord, optimisticDeleteRecord } from '@/lib/v6/ultima'
+import { optimisticSetRecord, optimisticDeleteRecord } from '@/lib/v7/boot'
 import type { ViewKey } from '@/lib/store'
 
 export type ToolCategory = 'read' | 'write' | 'action'

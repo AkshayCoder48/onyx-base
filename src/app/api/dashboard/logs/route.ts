@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticate, ok, fail } from '@/lib/auth'
-import { v6Ok } from '@/lib/v6'
+import { v7Ok } from '@/lib/v7'
 import { listLogs } from '@/lib/data-store'
 
 export const runtime = 'nodejs'
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const action = req.nextUrl.searchParams.get('action') || undefined
 
   const logs = listLogs(user.dbUserId, { limit, action })
-  return v6Ok({
+  return v7Ok({
     logs: logs.map((l) => ({
       id: l.id,
       action: l.action,

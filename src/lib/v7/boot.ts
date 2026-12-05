@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Onyx Base — V6 Ultima client engine.
+ * Onyx Base — V7 Ignis client engine.
  *
  * The instant-access data layer:
  *
@@ -10,7 +10,7 @@
  *      dashboard renders. Tabs open with data on screen at frame one —
  *      no spinners, no skeleton shuffles.
  *
- *   2. ONE BOOT REQUEST — /api/v6/boot returns everything in one round
+ *   2. ONE BOOT REQUEST — /api/v7/boot returns everything in one round
  *      trip and answers 304 (empty body) when the cached copy is still
  *      current: a "fully instant" boot with zero payload transfer.
  *
@@ -31,12 +31,12 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { RecordView } from '@/lib/api'
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Boot payload types (mirrors GET /api/v6/boot)
+ * Boot payload types (mirrors GET /api/v7/boot)
  * ──────────────────────────────────────────────────────────────────────────── */
 
-export interface V6BootPayload {
-  v: 6
-  arch: 'ultima'
+export interface V7BootPayload {
+  v: 7
+  arch: 'ignis'
   session: {
     userId: string
     apiKeyName: string
@@ -76,10 +76,10 @@ export interface V6BootPayload {
 interface StoredBoot {
   etag: string | null
   savedAt: number
-  payload: V6BootPayload
+  payload: V7BootPayload
 }
 
-const BOOT_STORE_PREFIX = 'v6:boot:'
+const BOOT_STORE_PREFIX = 'v7:boot:'
 
 function bootStoreKey(userId: string): string {
   return `${BOOT_STORE_PREFIX}${userId}`
@@ -90,7 +90,9 @@ function readStoredBoot(userId: string): StoredBoot | null {
     const raw = localStorage.getItem(bootStoreKey(userId))
     if (!raw) return null
     const parsed = JSON.parse(raw) as StoredBoot
-    if (!parsed?.payload || parsed.payload?.v !== 6) return null
+    // v:7 is the Ignis boot document. Pre-Ignis caches (v:6) are rejected →
+    // the client takes ONE fresh boot round trip and re-persists as v:7.
+    if (!parsed?.payload || parsed.payload?.v !== 7) return null
     return parsed
   } catch {
     return null
@@ -105,15 +107,17 @@ function writeStoredBoot(userId: string, boot: StoredBoot): void {
   }
 }
 
-export function clearV6Cache(userId?: string | null): void {
+export function clearV7Cache(userId?: string | null): void {
   try {
     if (userId) {
       localStorage.removeItem(bootStoreKey(userId))
+      // pre-Ignis slot (if any) — superseded, drop it too
+      localStorage.removeItem(`v6:boot:${userId}`)
     } else {
       const doomed: string[] = []
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i)
-        if (k?.startsWith(BOOT_STORE_PREFIX)) doomed.push(k)
+        if (k?.startsWith(BOOT_STORE_PREFIX) || k?.startsWith('v6:boot:')) doomed.push(k)
       }
       for (const k of doomed) localStorage.removeItem(k)
     }
@@ -132,7 +136,7 @@ export function clearV6Cache(userId?: string | null): void {
  * hydration (old data = stale = background refetch) or `Date.now()` to
  * mark everything fresh (used when the server 304s our boot ETag).
  */
-export function seedCachesFromBoot(qc: QueryClient, payload: V6BootPayload, updatedAt: number): void {
+export function seedCachesFromBoot(qc: QueryClient, payload: V7BootPayload, updatedAt: number): void {
   const put = (key: readonly unknown[], data: unknown) => {
     qc.setQueryData(key, data, { updatedAt })
   }
@@ -161,21 +165,21 @@ export function hydrateFromStorage(userId: string, qc: QueryClient): StoredBoot 
  * The boot round trip (ETag-revalidated)
  * ──────────────────────────────────────────────────────────────────────────── */
 
-export interface V6BootResult {
+export interface V7BootResult {
   status: 'fresh-304' | 'updated-200' | 'offline'
-  payload: V6BootPayload | null
+  payload: V7BootPayload | null
 }
 
 /**
- * One round trip to /api/v6/boot with `If-None-Match`. 200 → seed + persist
+ * One round trip to /api/v7/boot with `If-None-Match`. 200 → seed + persist
  * the new payload; 304 → the cached payload is still current, re-stamp it
  * fresh. Network failure → keep whatever we have (offline-tolerant).
  */
-export async function runV6Boot(
+export async function runV7Boot(
   userId: string,
   apiKey: string,
   qc: QueryClient,
-): Promise<V6BootResult> {
+): Promise<V7BootResult> {
   const stored = readStoredBoot(userId)
   let etag = stored?.etag ?? null
   if (!etag && stored) {
@@ -185,7 +189,7 @@ export async function runV6Boot(
 
   let res: Response
   try {
-    res = await fetch('/api/v6/boot', {
+    res = await fetch('/api/v7/boot', {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         ...(etag ? { 'If-None-Match': etag } : {}),
@@ -203,24 +207,24 @@ export async function runV6Boot(
       return { status: 'fresh-304', payload: stored.payload }
     }
     // 304 without a local copy is a protocol oddity — fall through to refetch.
-    const refetch = await fetch('/api/v6/boot', { headers: { Authorization: `Bearer ${apiKey}` } })
+    const refetch = await fetch('/api/v7/boot', { headers: { Authorization: `Bearer ${apiKey}` } })
     if (!refetch.ok) return { status: 'offline', payload: null }
-    const body = (await refetch.json()) as V6BootResponse
+    const body = (await refetch.json()) as V7BootResponse
     if (!body.ok) return { status: 'offline', payload: null }
     return finishBoot(userId, qc, bootPayloadOf(body), refetch.headers.get('etag'))
   }
 
   if (!res.ok) return { status: 'offline', payload: stored?.payload ?? null }
 
-  const body = (await res.json()) as V6BootResponse
+  const body = (await res.json()) as V7BootResponse
   if (!body.ok) return { status: 'offline', payload: stored?.payload ?? null }
   return finishBoot(userId, qc, bootPayloadOf(body), res.headers.get('etag'))
 }
 
-/** Wire shape of /api/v6/boot: top-level spread (v6Ok), not a data wrapper. */
-type V6BootResponse = V6BootPayload & { ok: true }
+/** Wire shape of /api/v7/boot: top-level spread (v7Ok), not a data wrapper. */
+type V7BootResponse = V7BootPayload & { ok: true }
 
-function bootPayloadOf(body: V6BootResponse): V6BootPayload {
+function bootPayloadOf(body: V7BootResponse): V7BootPayload {
   const { ok: _ok, ...payload } = body
   void _ok
   return payload
@@ -229,9 +233,9 @@ function bootPayloadOf(body: V6BootResponse): V6BootPayload {
 function finishBoot(
   userId: string,
   qc: QueryClient,
-  payload: V6BootPayload,
+  payload: V7BootPayload,
   etag: string | null,
-): V6BootResult {
+): V7BootResult {
   const now = Date.now()
   seedCachesFromBoot(qc, payload, now)
   writeStoredBoot(userId, { etag, savedAt: now, payload })
@@ -349,11 +353,11 @@ export async function optimisticDeleteRecord(
  * V6 batch call — the assistant's low-invocation transport. Returns the
  * per-op results array.
  */
-export async function v6Batch(
+export async function v7Batch(
   apiKey: string,
   ops: Array<Record<string, unknown>>,
 ): Promise<Array<Record<string, unknown>>> {
-  const res = await fetch('/api/v6/batch', {
+  const res = await fetch('/api/v7/batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ ops }),

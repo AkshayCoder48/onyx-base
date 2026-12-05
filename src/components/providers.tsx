@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useOnyxBase } from '@/lib/store'
-import { hydrateFromStorage, runV6Boot } from '@/lib/v6/ultima'
+import { hydrateFromStorage, runV7Boot } from '@/lib/v7/boot'
 
 /**
  * Watches the active session's `apiKey` and clears the ENTIRE React Query
@@ -48,7 +48,7 @@ function SessionCacheGuard({ children }: { children: ReactNode }) {
 }
 
 /**
- * V6 Ultima boot daemon (renders nothing).
+ * V7 Ignis boot daemon (renders nothing).
  *
  * After the session resolves, performs the ONE background boot round trip
  * (ETag-revalidated — 304 when the localStorage copy is still current) and
@@ -56,7 +56,7 @@ function SessionCacheGuard({ children }: { children: ReactNode }) {
  * already happened in the QueryClient initializer below, so this effect is
  * purely the revalidation pass.
  */
-function V6BootDaemon() {
+function V7BootDaemon() {
   const apiKey = useOnyxBase((s) => s.apiKey)
   const userId = useOnyxBase((s) => s.user?.userId)
   const qc = useQueryClient()
@@ -67,7 +67,7 @@ function V6BootDaemon() {
     if (bootedFor.current === `${userId}:${apiKey}`) return
     bootedFor.current = `${userId}:${apiKey}`
     let cancelled = false
-    void runV6Boot(userId, apiKey, qc).then((r) => {
+    void runV7Boot(userId, apiKey, qc).then((r) => {
       if (cancelled || r.status === 'offline') return
       // Individual queries stay as-is: seeded caches carry fresh dataUpdatedAt,
       // so mounted queries don't refetch — they already have current data.
@@ -91,11 +91,11 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       },
     })
-    // V6 ULTIMA — synchronous cache hydration BEFORE the first paint.
+    // V7 IGNIS — synchronous cache hydration BEFORE the first paint.
     // zustand's persist middleware has already restored the session from
     // localStorage at module load, so the apiKey/userId are available here.
     // Seeding now means every dashboard tab mounts with data on screen at
-    // frame one (instant paint), and the V6BootDaemon revalidates after.
+    // frame one (instant paint), and the V7BootDaemon revalidates after.
     try {
       const { apiKey, user } = useOnyxBase.getState()
       if (apiKey && user?.userId) {
@@ -109,7 +109,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <SessionCacheGuard>{children}</SessionCacheGuard>
-      <V6BootDaemon />
+      <V7BootDaemon />
     </QueryClientProvider>
   )
 }

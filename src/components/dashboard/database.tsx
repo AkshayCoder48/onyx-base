@@ -104,10 +104,10 @@ export function DatabaseView() {
   // table and desktop CPUs handle thousands of <tr> fine).
   const [mobileLimit, setMobileLimit] = useState(MOBILE_PAGE_SIZE)
 
-  // V6 ULTIMA: ONE base query holds the full record set; collection filter
+  // V7 IGNIS: ONE base query holds the full record set; collection filter
   // + search are pure client-side derivations — zero network per keystroke,
   // zero refetch per tab switch. The cache is hydrated from localStorage
-  // before first paint (see lib/v6/ultima.ts) so this renders instantly.
+  // before first paint (see lib/v7/boot.ts) so this renders instantly.
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['records'],
     queryFn: () => api<{ records: RecordView[] }>(`/api/dashboard/records`),

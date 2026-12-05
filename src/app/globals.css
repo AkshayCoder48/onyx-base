@@ -370,7 +370,7 @@ h1, h2, h3, .page-title {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   V6 ULTIMA MOTION SYSTEM
+   V7 IGNIS MOTION SYSTEM
    ─────────────────────────────────────────────────────────────────────────
    The complete dashboard motion language: motion-blur entrances,
    directional view slides, time-sliced staggers, and hover micro-
@@ -383,7 +383,7 @@ h1, h2, h3, .page-title {
      .stagger > *     time-slicing: children enter in 45ms slices
                       (first 12 children; later children cap at 540ms)
      .glass-hover     hover micro-interaction for glass cards
-     .ultima-badge    V6 Ultima brand chip
+     .ignis-badge    V7 Ignis brand chip
    ───────────────────────────────────────────────────────────────────────── */
 @keyframes blur-rise {
   from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.985); filter: blur(12px); }
@@ -397,7 +397,7 @@ h1, h2, h3, .page-title {
   from { opacity: 0; transform: translate3d(30px, 0, 0); filter: blur(9px); }
   to   { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
 }
-@keyframes ultima-sheen {
+@keyframes ignis-sheen {
   from { transform: translateX(-120%) skewX(-18deg); }
   to   { transform: translateX(240%) skewX(-18deg); }
 }
@@ -450,10 +450,10 @@ h1, h2, h3, .page-title {
   transform: translateX(-120%) skewX(-18deg);
   pointer-events: none;
 }
-.sheen:hover::after { animation: ultima-sheen 0.9s cubic-bezier(0.22, 1, 0.36, 1); }
+.sheen:hover::after { animation: ignis-sheen 0.9s cubic-bezier(0.22, 1, 0.36, 1); }
 
-/* V6 Ultima brand chip — warm coral outline with a live pulse. */
-.ultima-badge {
+/* V7 Ignis brand chip — warm coral outline with a live pulse. */
+.ignis-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
@@ -467,7 +467,7 @@ h1, h2, h3, .page-title {
   background: rgba(242, 82, 27, 0.09);
   border: 1px solid rgba(242, 82, 27, 0.22);
 }
-.ultima-badge::before {
+.ignis-badge::before {
   content: '';
   width: 6px;
   height: 6px;
@@ -496,11 +496,11 @@ h1, h2, h3, .page-title {
 }
 
 /* Dialog entrances — open state gets the full motion-blur rise (V6). */
-@keyframes ultima-dialog-in {
+@keyframes ignis-dialog-in {
   from { opacity: 0; transform: translate(-50%, -46%) scale(0.96); filter: blur(10px); }
   to   { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
 }
-.ultima-dialog-in { animation: ultima-dialog-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ignis-dialog-in { animation: ignis-dialog-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 /* Respect users who prefer stillness: collapse all non-essential motion. */
 @media (prefers-reduced-motion: reduce) {

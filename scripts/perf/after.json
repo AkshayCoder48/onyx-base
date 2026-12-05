@@ -1,0 +1,58 @@
+{
+  "label": "AFTER-SWIFT-PROD",
+  "base": "https://onyxbase-chi.vercel.app",
+  "timestamp": "2026-12-05T04:18:34.391Z",
+  "firstGet": {
+    "ms": 555,
+    "status": 404,
+    "ok": false
+  },
+  "warmGet": {
+    "n": 0,
+    "avg": null,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": null
+  },
+  "distinctGet": {
+    "n": 20,
+    "avg": 316,
+    "p50": 288,
+    "p95": 388,
+    "p99": 388,
+    "max": 388
+  },
+  "set": {
+    "n": 20,
+    "avg": 1574,
+    "p50": 284,
+    "p95": 7580,
+    "p99": 7580,
+    "max": 7580
+  },
+  "readAfterWrite": {
+    "n": 10,
+    "avg": 287,
+    "p50": 284,
+    "p95": 327,
+    "p99": 327,
+    "max": 327
+  },
+  "delete": {
+    "n": 10,
+    "avg": 285,
+    "p50": 284,
+    "p95": 291,
+    "p99": 291,
+    "max": 291
+  },
+  "errors": [
+    "GET status=404",
+    "GET status=404",
+    "GET status=404",
+    "GET status=404",
+    "GET status=404"
+  ],
+  "errorCount": 20
+}

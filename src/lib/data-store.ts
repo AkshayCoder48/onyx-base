@@ -55,12 +55,12 @@ import {
 } from '@/lib/telegram'
 import { hashPassword, verifyPassword } from '@/lib/password'
 import {
-  registerV6StoreAdapter,
-  noteV6RecordSet,
-  noteV6RecordDelete,
-  syncV6Account,
-  rehydrateV6Account,
-} from '@/lib/v6/chat'
+  registerLegacyV6StoreAdapter,
+  noteLegacyV6RecordSet,
+  noteLegacyV6RecordDelete,
+  syncLegacyV6Account,
+  rehydrateLegacyV6Account,
+} from '@/lib/v7/legacy-chat'
 import {
   registerV7StoreAdapter,
   syncIgnisAccount,
@@ -76,7 +76,7 @@ import {
   tombMap,
   mergeTombstoneLists,
   mergeAccountManifests,
-} from '@/lib/v6/merge'
+} from '@/lib/v7/legacy-merge'
 
 export { mergeAccountManifests }
 
@@ -1709,9 +1709,9 @@ export function buildAccountManifest(userId: string): AccountManifest | null {
   }
 }
 
-// ─── V6 Ultima store adapter ──────────────────────────────────────────────────
+// ─── legacy V6 store adapter ──────────────────────────────────────────────────
 //
-// The V6 chat engine (src/lib/v6/chat.ts) needs store access (build/restore
+// The V6 chat engine (src/lib/v7/legacy-chat.ts) needs store access (build/restore
 // manifests, rev bookkeeping, the serverless keepAlive) but must NOT import
 // this module (we import IT for sync routing). It receives this adapter at
 // init instead — one-way dependency, no cycle.
@@ -1723,7 +1723,7 @@ function dbUserIdForAccount(publicUserId: string): string | null {
   return u ? u.id : null
 }
 
-registerV6StoreAdapter({
+registerLegacyV6StoreAdapter({
   tombstoneTtlMs: TOMBSTONE_TTL_MS,
   buildCoreManifest(userId) {
     const m = buildAccountManifest(userId)
@@ -2224,10 +2224,10 @@ export async function getAccountIndex(): Promise<AccountIndex | null> {
 // race and re-merges + re-pins (bounded retries), so no write is silently
 // dropped. Merge is idempotent, so duplicate syncs are harmless.
 
-// (msOf / maxIso / mergeTombstoneLists / tombMap / asArray now live in src/lib/v6/merge.ts —
-// pure utilities shared with the V6 Ultima chat engine without a module cycle.)
+// (msOf / maxIso / mergeTombstoneLists / tombMap / asArray now live in src/lib/v7/merge.ts —
+// pure utilities shared with the legacy V6 chat engine without a module cycle.)
 
-// (mergeAccountManifests now lives in src/lib/v6/merge.ts — re-exported above.)
+// (mergeAccountManifests now lives in src/lib/v7/merge.ts — re-exported above.)
 
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(() => r(), ms))
 
@@ -2327,10 +2327,10 @@ async function fetchBase(fileId: string): Promise<AccountManifest | null> {
   }
 }
 
-// ─── V6 Ultima sync (write path) ──────────────────────────────────────────────
+// ─── legacy V6 sync (write path) ──────────────────────────────────────────────
 //
-// syncAccountManifestToTelegram now routes to the V6 Ultima chat engine
-// (src/lib/v6/chat.ts): an immutable sharded base + a tiny per-write delta.
+// syncAccountManifestToTelegram now routes to the legacy V6 chat engine
+// (src/lib/v7/legacy-chat.ts): an immutable sharded base + a tiny per-write delta.
 // A durable write uploads ONLY the small delta document (~4 Bot API calls,
 // sub-second at ANY account size — 100k-key collections included), instead
 // of re-uploading the entire account manifest (V4) with 12-15s cooperative
@@ -2509,13 +2509,13 @@ export async function rehydrateAccountFromTelegram(
       }
       return r
     }
-    // V6 ULTIMA entry: chunked base + delta, fetched in PARALLEL. When this
+    // legacy V6 entry: chunked base + delta, fetched in PARALLEL. When this
     // instance already holds the same base rev, the fast path downloads ONLY
     // the small delta doc — a freshness refresh costs KBs even for 100k-key
     // accounts. (Unmigrated accounts land here until their next write, when
     // the V7 migration folds this state into LSM segments.)
     if (isV6Entry(entry)) {
-      const r = await rehydrateV6Account(userId, entry)
+      const r = await rehydrateLegacyV6Account(userId, entry)
       if (r.attempted && !r.error && (r.users || r.apiKeys || r.records || r.logs || r.files)) {
         console.log(
           `[store] V6 rehydrated account ${userId}: +${r.users} user, +${r.apiKeys} keys, +${r.records} records, +${r.logs} logs, +${r.files} files`,
@@ -3030,7 +3030,7 @@ export function upsertRecordsBulk(
         existing.value = ''
       }
       existing.updatedAt = now
-      if (publicUserId) noteV6RecordSet(publicUserId, existing)
+      if (publicUserId) noteLegacyV6RecordSet(publicUserId, existing)
     } else {
       const record: RecordEntry = {
         id: cuid(),
@@ -3046,7 +3046,7 @@ export function upsertRecordsBulk(
       }
       store.records.push(record)
       pos.set(`${item.collection}|${item.key}`, store.records.length - 1)
-      if (publicUserId) noteV6RecordSet(publicUserId, record)
+      if (publicUserId) noteLegacyV6RecordSet(publicUserId, record)
     }
     count++
   }
@@ -3118,9 +3118,9 @@ export function upsertRecord(
     existing.valueType = opts.valueType
     existing.updatedAt = now
     saveToDisk()
-    // V6 Ultima: the write rides the next delta upload (never a full
+    // legacy V6: the write rides the next delta upload (never a full
     // re-upload). Logged as pending until a verified durable tip subsumes it.
-    if (publicUserId) noteV6RecordSet(publicUserId, existing)
+    if (publicUserId) noteLegacyV6RecordSet(publicUserId, existing)
     if (!opts.nosync) scheduleAccountSyncForDbUser(dbUserId)
     // NOTE: no per-key Telegram message is sent here anymore. Nothing ever
     // reads per-key messages back (manifests are the durable truth), and each
@@ -3141,8 +3141,8 @@ export function upsertRecord(
   }
   store.records.push(record)
   saveToDisk()
-  // V6 Ultima: pending delta op (see the update branch above).
-  if (publicUserId) noteV6RecordSet(publicUserId, record)
+  // legacy V6: pending delta op (see the update branch above).
+  if (publicUserId) noteLegacyV6RecordSet(publicUserId, record)
   if (!opts.nosync) scheduleAccountSyncForDbUser(dbUserId)
   // NOTE: no per-key Telegram message (see above) — durability = manifest sync.
   return { record, created: true }
@@ -3246,9 +3246,9 @@ export function deleteRecord(
   // being resurrected by another instance's manifest on merge/rehydrate.
   addTombstone(dbUserId, 'record', collection, key)
   saveToDisk()
-  // V6 Ultima: a pending del op rides the next delta upload.
+  // legacy V6: a pending del op rides the next delta upload.
   const pub = publicUserIdForDbUser(dbUserId)
-  if (pub) noteV6RecordDelete(pub, collection, key)
+  if (pub) noteLegacyV6RecordDelete(pub, collection, key)
   scheduleAccountSyncForDbUser(dbUserId)
   if (removed.telegramMessageId) {
     void deleteKvMessage(removed.telegramMessageId, chatId, botToken, botApiBaseUrl)
@@ -3476,8 +3476,8 @@ export function deleteCollection(dbUserId: string, name: string, chatId?: string
     if (r.telegramMessageId) void deleteKvMessage(r.telegramMessageId, chatId, botToken, botApiBaseUrl)
     if (r.valueRef?.messageId) void deleteKvMessage(r.valueRef.messageId, chatId, botToken, botApiBaseUrl)
     addTombstone(dbUserId, 'record', name, r.key)
-    // V6 Ultima: pending del op per key (rides the next delta upload).
-    if (pub) noteV6RecordDelete(pub, name, r.key)
+    // legacy V6: pending del op per key (rides the next delta upload).
+    if (pub) noteLegacyV6RecordDelete(pub, name, r.key)
   }
   store.records = store.records.filter((r) => !(r.userId === dbUserId && r.collection === name))
   removeCollectionName(dbUserId, name)

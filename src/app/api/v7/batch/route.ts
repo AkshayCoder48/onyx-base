@@ -1,13 +1,13 @@
 import { withApiHandler } from '@/lib/with-api-handler'
 import { authorize, coerceValue, type ApiKeyScope } from '@/lib/auth'
-import { readJson } from '@/lib/v6'
+import { readJson } from '@/lib/v7'
 import { getKeyWithRehydrate, setKeysBulk, deleteKey, listKeysWithRehydrate } from '@/lib/kv'
 import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
 
 /**
- * POST /api/v6/batch — execute several KV operations in ONE round trip.
+ * POST /api/v7/batch — execute several KV operations in ONE round trip.
  *
  * Body: { ops: Array<Op> } where Op is one of:
  *   { op: 'get',    key, collection? }
@@ -120,7 +120,7 @@ export const POST = withApiHandler({
           pendingSetIdx.push(results.length)
           results.push({ ok: true }) // placeholder — replaced by the bulk result
         } else if (kind === 'delete') {
-          const res = await deleteKey(user, key, collection, 'v6-batch')
+          const res = await deleteKey(user, key, collection, 'v7-batch')
           results.push({ ok: true, ...res })
         }
       } catch (err) {
@@ -135,7 +135,7 @@ export const POST = withApiHandler({
     // ── merged execution of the deferred set-ops (ONE durability sync) ──────
     if (pendingSetEntries.length > 0) {
       try {
-        const bulk = await setKeysBulk(user, pendingSetEntries, 'v6-batch')
+        const bulk = await setKeysBulk(user, pendingSetEntries, 'v7-batch')
         for (let j = 0; j < pendingSetIdx.length; j++) {
           const r = bulk.results[j]
           const idx = pendingSetIdx[j]
@@ -156,9 +156,9 @@ export const POST = withApiHandler({
       }
     }
 
-    perfLatency('op:v6.batch', p.totalMs())
+    perfLatency('op:v7.batch', p.totalMs())
     ctx.log({
-      op: 'v6.batch',
+      op: 'v7.batch',
       count: ops.length,
       ok: results.filter((r) => r.ok).length,
       perf: p.report(),

@@ -1,6 +1,6 @@
 import { withApiHandler } from '@/lib/with-api-handler'
 import { authenticate, getPublicOrigin } from '@/lib/auth'
-import { v6Ok } from '@/lib/v6'
+import { v7Ok } from '@/lib/v7'
 import { listKeysWithRehydrate } from '@/lib/kv'
 import {
   listApiKeys,
@@ -16,7 +16,7 @@ import {
 export const runtime = 'nodejs'
 
 /**
- * GET /api/v6/boot — one-shot dashboard hydration (V6 Ultima).
+ * GET /api/v7/boot — one-shot dashboard hydration (V7 Ignis).
  *
  * Returns EVERYTHING the dashboard needs at boot in a single response:
  * session identity, records, stats, analytics, collections, api keys,
@@ -28,7 +28,7 @@ export const runtime = 'nodejs'
  * ONE invocation — fewer cold starts, less CPU, faster time-to-paint.
  */
 export const GET = withApiHandler({
-  operation: 'v6.boot',
+  operation: 'v7.boot',
   requireAuth: true,
   handler: async (req, ctx) => {
     if (!ctx.user) return ctx.fail('Unauthorized.', 401)
@@ -58,8 +58,8 @@ export const GET = withApiHandler({
 
     const origin = getPublicOrigin(req)
     const payload = {
-      v: 6 as const,
-      arch: 'ultima' as const,
+      v: 7 as const,
+      arch: 'ignis' as const,
       // NOTE: no per-request timestamps in the payload — the ETag covers it,
       // and a clock field would invalidate the tag on every boot. The boot
       // time rides along as a response header instead.
@@ -88,9 +88,9 @@ export const GET = withApiHandler({
     }
 
     if (process.env.NODE_ENV !== 'production') {
-      ctx.log({ op: 'v6.boot', records: records.length, keys: apiKeys.length })
+      ctx.log({ op: 'v7.boot', records: records.length, keys: apiKeys.length })
     }
 
-    return v6Ok(payload, req.headers.get('if-none-match'))
+    return v7Ok(payload, req.headers.get('if-none-match'))
   },
 })

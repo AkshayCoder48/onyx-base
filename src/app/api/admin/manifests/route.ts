@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
             walOps: (e as { lsm?: { walOps?: number } }).lsm?.walOps ?? 0,
           }
         : {}),
-      // V6 Ultima detail (absent on legacy V4 entries).
+      // legacy V6 detail (absent on legacy V4 entries).
       ...(v6
         ? {
             baseRev: (e as { base?: { rev?: number } }).base?.rev ?? null,
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
     v6Mode: v6Accounts > 0,
     v7Mode: v7Accounts > 0,
     indexVersion: idx?.version ?? null,
-    storageMode: v7Accounts > 0 ? 'v7-ignis-lsm' : v6Accounts > 0 ? 'v6-ultima-chat' : v4 ? 'v4-per-account' : 'v3-full-state',
+    storageMode: v7Accounts > 0 ? 'v7-ignis-lsm' : v6Accounts > 0 ? 'legacy-v6-chat' : v4 ? 'v4-per-account' : 'v3-full-state',
     lsm: v7ChatStats(),
     totalAccounts: accounts.length,
     totalBytes: accounts.reduce((s, a) => s + a.bytes, 0),

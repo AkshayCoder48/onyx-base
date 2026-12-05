@@ -840,12 +840,12 @@ export async function sendAndPinFullState(
 /** Marker for the V4 pinned account index. */
 const ACCOUNT_INDEX_MARKER = 'CLOUDKV_ACCOUNT_INDEX_V4'
 
-/** Accept every account-index wire version (V4 legacy, V6 Ultima, V7 Ignis). */
+/** Accept every account-index wire version (V4 legacy, legacy V6, V7 Ignis). */
 function isIndexVersion(v: unknown): boolean {
   return v === 4 || v === 6 || v === 7
 }
 
-/** Marker for the V6 Ultima pinned account index (inline mode). */
+/** Marker for the legacy V6 pinned account index (inline mode). */
 const ACCOUNT_INDEX_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_V6'
 
 /** Caption marker for the full index DOCUMENT in ref mode. */
@@ -887,12 +887,12 @@ export interface AccountIndexEntry {
   updatedAt: string
 }
 
-// ─── V6 Ultima: chunked immutable base + tiny per-write delta ────────────────
+// ─── legacy V6: chunked immutable base + tiny per-write delta ────────────────
 //
 // V4's per-account manifest re-uploaded the ENTIRE account on every durable
 // write and hard-capped at one document (cloud Bot API: 50 MB up / 20 MB
 // down), so a 100k-key collection made every SET a multi-MB, multi-second
-// upload and any bigger account impossible. V6 Ultima restructures the chat:
+// upload and any bigger account impossible. legacy V6 restructures the chat:
 //
 //   base  — the account's records sharded across IMMUTABLE gzipped chunk
 //           documents (rewritten only by background compaction),
@@ -926,7 +926,7 @@ export interface V6DeltaRef {
   bytes: number
 }
 
-/** V6 Ultima index entry for one account. */
+/** legacy V6 index entry for one account. */
 export interface AccountEntryV6 {
   userId: string
   format: 6
@@ -967,7 +967,7 @@ export function isV6Entry(e: unknown): e is AccountEntryV6 {
 
 // ─── V7 'Ignis': LSM-Tree (IgnisDB architecture) over Telegram segments ─────
 //
-// V6 Ultima kept every record in the instance's RAM (an in-memory store
+// legacy V6 kept every record in the instance's RAM (an in-memory store
 // hydrated from the chunked base + delta). V7 'Ignis' ports the IgnisDB
 // LSM-Tree (github.com/buraksocial/IgnisDB): the account's records live in
 // immutable sorted SSTable segment documents; a small per-write sync doc
@@ -997,7 +997,7 @@ export interface AccountEntryV7 {
   }
 }
 
-/** Any index entry shape (V4 legacy, V6 Ultima, V7 Ignis). */
+/** Any index entry shape (V4 legacy, legacy V6, V7 Ignis). */
 export type AccountEntry = AccountIndexEntry | AccountEntryV6 | AccountEntryV7
 
 /** Runtime guard for the V7 entry shape. */
@@ -1011,7 +1011,7 @@ export function isV7Entry(e: unknown): e is AccountEntryV7 {
   )
 }
 
-/** Shape of the pinned account index (V4, V6 Ultima and V7 Ignis wire-compatible). */
+/** Shape of the pinned account index (V4, legacy V6 and V7 Ignis wire-compatible). */
 export interface AccountIndex {
   cloudkv: true
   kind: 'account-index'
@@ -1061,7 +1061,7 @@ export interface AccountManifest {
  * configured, the pin is missing, or the pin is not ours (e.g. still a V3
  * full-state manifest — caller should fall back to fetchPinnedManifest).
  *
- * V6 Ultima aware:
+ * legacy V6 aware:
  *   - V6 inline pin → parse the JSON directly.
  *   - V6 ref pin → the full index lives in a gzipped document; download it
  *     (cached — index docs are immutable per rev) and parse that.
@@ -1349,7 +1349,7 @@ export function withIndexPinLock<T>(fn: () => Promise<T>): Promise<T> {
  * the chat history but is no longer pinned). Returns the new pinned message_id
  * or null on failure.
  *
- * V6 Ultima: when the serialized index would exceed the inline pin budget
+ * legacy V6: when the serialized index would exceed the inline pin budget
  * (Telegram text messages cap at 4096 chars — production was already at
  * 3977), the full index is uploaded as a gzipped document and the pin text
  * carries only a constant-size pointer to it. Readers resolve both shapes.
@@ -1546,7 +1546,7 @@ export function sha256Hex(s: string): string {
 }
 
 /**
- * V6 Ultima transport: upload an arbitrary JSON payload as a GZIPPED
+ * legacy V6 transport: upload an arbitrary JSON payload as a GZIPPED
  * Telegram document (chunk shards, deltas, ref-mode index docs). Small
  * bodies upload in well under a second — this is the ONLY upload a durable
  * V6 write performs (the multi-MB base chunks are rewritten by background

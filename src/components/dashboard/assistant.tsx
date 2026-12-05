@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Onyx Base — Assistant V2 (V6 Ultima, 100% client-side).
+ * Onyx Base — Assistant V2 (V7 Ignis, 100% client-side).
  *
  * The agent loop runs IN THE BROWSER (see lib/v6/agent.ts): zero
  * deployment-provider CPU for intelligence, zero server-side storage for
@@ -31,8 +31,8 @@ import { useOnyxBase, type ViewKey } from '@/lib/store'
 import {
   runAgentTurn, loadLlmConfig, saveLlmConfig,
   type ChatMessage, type PendingAction, type AgentEvent, type LlmConfig,
-} from '@/lib/v6/agent'
-import { TOOL_BY_NAME, type ToolContext } from '@/lib/v6/tools'
+} from '@/lib/v7/agent'
+import { TOOL_BY_NAME, type ToolContext } from '@/lib/v7/tools'
 
 /* ── Display message model (extends the agent transcript with UI extras) ── */
 
@@ -210,7 +210,7 @@ export function AssistantView() {
             <h2 className="text-base font-semibold tracking-tight">Onyx Assistant</h2>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Zap size={11} className="text-[#f2521b]" />
-              V6 Ultima · runs in your browser
+              V7 Ignis · runs in your browser
               {llm ? (
                 <span className="assistant-llm-badge inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium">
                   <Cpu size={10} /> {llm.model}
@@ -253,7 +253,7 @@ export function AssistantView() {
           <div className="assistant-welcome mx-auto flex max-w-2xl flex-col items-center pt-8 text-center sm:pt-16">
             <div className="assistant-orb mb-6 grid size-20 place-items-center rounded-[26px]"><Bot size={34} strokeWidth={1.6} /></div>
             <span className="assistant-eyebrow mb-3 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.18em]">
-              <span className="size-1.5 rounded-full bg-[#c9a227]" /> V6 Ultima · zero-server intelligence
+              <span className="size-1.5 rounded-full bg-[#c9a227]" /> V7 Ignis · zero-server intelligence
             </span>
             <h3 className="assistant-heading text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
               What can I help you <em className="not-italic">manage?</em>

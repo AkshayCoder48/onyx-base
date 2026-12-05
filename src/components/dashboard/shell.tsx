@@ -52,7 +52,7 @@ export function DashboardShell() {
   const realtime = useOnyxBase((s) => s.realtimeConnected)
   const setView = useOnyxBase((s) => s.setView)
 
-  // V6 Ultima motion: each tab switch slides the new view in from the
+  // V7 Ignis motion: each tab switch slides the new view in from the
   // direction of travel (a tab further down the rail → slide from the
   // right), with a motion-blur fade. Direction is tracked with React's
   // documented "adjust state during render" pattern (no ref access in
@@ -85,7 +85,7 @@ export function DashboardShell() {
               <div className="min-w-0">
                 <h1 className="page-title font-display text-lg font-semibold leading-none truncate flex items-center gap-2.5">
                   <span className="truncate">{VIEW_TITLES[view] ?? 'Overview'}</span>
-                  <span className="ultima-badge shrink-0" title="V7 Ignis — LSM-Tree storage engine (IgnisDB architecture, bounded RAM, unlimited Telegram-backed storage)">V7 IGNIS</span>
+                  <span className="ignis-badge shrink-0" title="V7 Ignis — LSM-Tree storage engine (IgnisDB architecture, bounded RAM, unlimited Telegram-backed storage)">V7 IGNIS</span>
                 </h1>
                 <p className="text-[11px] text-muted-foreground mt-1 truncate hidden sm:block">
                   {view === 'overview'
@@ -167,7 +167,7 @@ export function DashboardShell() {
                   (-my-6/lg:-my-8 in its own wrapper) for a full-height chat
                   surface — keep that in mind when adding new views.
                   The keyed wrapper replays the directional slide+blur motion
-                  on every tab switch (V6 Ultima motion system). */}
+                  on every tab switch (V7 Ignis motion system). */}
               <div key={view} className={direction === 'right' ? 'view-enter-right' : 'view-enter-left'}>
                 <ErrorBoundary>
                   {view === 'overview' && <Overview />}

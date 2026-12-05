@@ -19,7 +19,7 @@
  * re-enters the loop with `confirmed: true`).
  */
 
-import { TOOLS, TOOL_BY_NAME, llmToolDescriptors, type ToolArgs, type ToolContext } from '@/lib/v6/tools'
+import { TOOLS, TOOL_BY_NAME, llmToolDescriptors, type ToolArgs, type ToolContext } from '@/lib/v7/tools'
 
 /* ────────────────────────────────────────────────────────────────────────────
  * BYOK LLM configuration (localStorage — client-only, never transmitted)
@@ -31,11 +31,14 @@ export interface LlmConfig {
   model: string
 }
 
-const LLM_STORE_KEY = 'v6:llm'
+const LLM_STORE_KEY = 'v7:llm'
+/** Pre-Ignis storage slot — read as a fallback so users' saved LLM keys
+ * survive the upgrade; migrated to the v7 key on the next save. */
+const LLM_STORE_KEY_LEGACY = 'v6:llm'
 
 export function loadLlmConfig(): LlmConfig | null {
   try {
-    const raw = localStorage.getItem(LLM_STORE_KEY)
+    const raw = localStorage.getItem(LLM_STORE_KEY) ?? localStorage.getItem(LLM_STORE_KEY_LEGACY)
     if (!raw) return null
     const cfg = JSON.parse(raw) as LlmConfig
     if (!cfg?.apiKey || !cfg?.baseUrl || !cfg?.model) return null
@@ -49,6 +52,9 @@ export function saveLlmConfig(cfg: LlmConfig | null): void {
   try {
     if (cfg) localStorage.setItem(LLM_STORE_KEY, JSON.stringify(cfg))
     else localStorage.removeItem(LLM_STORE_KEY)
+    // One-time migration hygiene: whatever we just wrote/removed, the
+    // pre-Ignis slot is superseded — drop it so it can never shadow-return.
+    localStorage.removeItem(LLM_STORE_KEY_LEGACY)
   } catch {
     /* ignore */
   }

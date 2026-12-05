@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticate, ok, fail } from '@/lib/auth'
-import { v6Ok } from '@/lib/v6'
+import { v7Ok } from '@/lib/v7'
 import { getStats } from '@/lib/data-store'
 
 export const runtime = 'nodejs'
@@ -14,5 +14,5 @@ export async function GET(req: NextRequest) {
 
   const stats = getStats(user.dbUserId)
 
-  return v6Ok(stats, req.headers.get('if-none-match'))
+  return v7Ok(stats, req.headers.get('if-none-match'))
 }

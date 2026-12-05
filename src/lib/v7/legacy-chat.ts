@@ -1,5 +1,5 @@
 /**
- * Onyx Base — V6 Ultima chat engine.
+ * Onyx Base — legacy V6 chat engine.
  *
  * THE PROBLEM WITH V4: every durable write re-uploaded the account's ENTIRE
  * manifest document (gzip + sendDocument + pin + verify). On a 100k-key
@@ -8,7 +8,7 @@
  * cooperative pacing windows (12s global / 15s per-account) that throttled
  * the whole platform to ~one write per 12 seconds.
  *
- * V6 ULTIMA restructures the Telegram chat as an immutable sharded base +
+ * legacy V6 restructures the Telegram chat as an immutable sharded base +
  * a tiny per-write delta:
  *
  *   base    records sharded across IMMUTABLE gzipped chunk documents
@@ -63,12 +63,12 @@ import {
   type AccountManifest,
   type V6ChunkRef,
 } from '@/lib/telegram'
-import { mergeAccountManifests, msOf, asArray } from '@/lib/v6/merge'
+import { mergeAccountManifests, msOf, asArray } from '@/lib/v7/legacy-merge'
 import type { RecordEntry } from '@/lib/data-store'
 
 // ─── Adapter (registered by data-store at init — no import cycle) ───────────
 
-export interface V6StoreAdapter {
+export interface LegacyV6StoreAdapter {
   /** Tombstone TTL (ms) — owned by data-store. */
   tombstoneTtlMs: number
   /** Full manifest for the account with records: [] (the "core"). */
@@ -87,9 +87,9 @@ export interface V6StoreAdapter {
   keepAlive(fn: () => Promise<unknown>): void
 }
 
-let adapter: V6StoreAdapter | null = null
+let adapter: LegacyV6StoreAdapter | null = null
 
-export function registerV6StoreAdapter(a: V6StoreAdapter): void {
+export function registerLegacyV6StoreAdapter(a: LegacyV6StoreAdapter): void {
   adapter = a
 }
 
@@ -200,7 +200,7 @@ const stats = {
   lastError: null as string | null,
 }
 
-export function v6ChatStats() {
+export function legacyV6ChatStats() {
   let pendingAccounts = 0
   let pendingOpCount = 0
   for (const m of pendingOps.values()) {
@@ -276,7 +276,7 @@ async function fetchV6Doc<T>(fileId: string): Promise<T | null> {
 // ─── Pending-op log (fed by data-store mutation hooks) ──────────────────────
 
 /** Record a SET mutation (post-write record state) into the pending log. */
-export function noteV6RecordSet(
+export function noteLegacyV6RecordSet(
   userId: string,
   rec: Pick<RecordEntry, 'collection' | 'key' | 'value' | 'valueType' | 'valueRef' | 'updatedAt' | 'createdAt' | 'id' | 'userId'>,
 ): void {
@@ -300,7 +300,7 @@ export function noteV6RecordSet(
 }
 
 /** Record a DELETE mutation into the pending log. */
-export function noteV6RecordDelete(userId: string, collection: string, key: string): void {
+export function noteLegacyV6RecordDelete(userId: string, collection: string, key: string): void {
   let m = pendingOps.get(userId)
   if (!m) {
     m = new Map()
@@ -568,7 +568,7 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
       const local = a.buildFullManifest(userId)
       if (!local) return true
       // Converge: durable state (chunks + delta) merged into local memory.
-      const state = await fetchV6State(entry)
+      const state = await fetchLegacyV6State(entry)
       if (!state) continue
       const merged = mergeAccountManifests(local, state.manifest, a.tombstoneTtlMs)
       a.restoreManifest(merged)
@@ -619,7 +619,7 @@ function compactV6AccountInBackground(userId: string): void {
 
 // ─── Durable-state fetch (parallel chunks + delta) ───────────────────────────
 
-interface V6State {
+interface LegacyV6State {
   manifest: AccountManifest
   baseRev: number
 }
@@ -630,7 +630,7 @@ interface V6State {
  * delta documents are immutable per fileId, so repeated fetches hit the
  * doc cache — the delta-only refresh path costs one small download.
  */
-async function fetchV6State(entry: AccountEntryV6): Promise<V6State | null> {
+async function fetchLegacyV6State(entry: AccountEntryV6): Promise<LegacyV6State | null> {
   const chunks = [...entry.base.chunks].sort((a, b) => a.shard - b.shard)
   const needsDelta = !!entry.delta
   const work: Promise<unknown>[] = []
@@ -688,7 +688,7 @@ export interface V6RehydrateResult {
  * the small delta doc is fetched and its ops applied on top of memory — a
  * freshness refresh costs one small download even for 100k-key accounts.
  */
-export async function rehydrateV6Account(
+export async function rehydrateLegacyV6Account(
   userId: string,
   entry: AccountEntryV6,
 ): Promise<V6RehydrateResult> {
@@ -718,9 +718,9 @@ export async function rehydrateV6Account(
       return { attempted: true, ...r }
     }
 
-    // FULL path: chunks + delta fetched in ONE parallel wave (fetchV6State
+    // FULL path: chunks + delta fetched in ONE parallel wave (fetchLegacyV6State
     // fans both out across the download pool — no sequential delta round).
-    const state = await fetchV6State(entry)
+    const state = await fetchLegacyV6State(entry)
     if (!state) return { attempted: true, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0, error: 'chunk download failed' }
     hydratedBaseRev.set(userId, entry.base.rev)
     const delta = entry.delta ? await fetchV6Doc<V6DeltaDoc>(entry.delta.fileId) : null
@@ -746,14 +746,14 @@ export interface V6SyncOpts {
 
 /**
  * Make an account's durable state include this instance's writes — the V6
- * Ultima fast path. Typical cost: ONE small delta upload + ONE index edit +
+ * legacy V6 fast path. Typical cost: ONE small delta upload + ONE index edit +
  * verification (~4 small Bot API calls, sub-second at any account size).
  * Compaction (immutable base rewrite) happens only when the delta grows
  * past the triggers — background after a verified sync, inline for rare
  * huge bursts (e.g. a 100k-record import rides the migration/compaction
  * path once, then writes are delta-fast again).
  */
-export async function syncV6Account(
+export async function syncLegacyV6Account(
   userId: string,
   opts: V6SyncOpts = {},
 ): Promise<AccountEntryV6 | null> {
@@ -843,7 +843,7 @@ export async function syncV6Account(
         await Promise.race([inflight, sleep(10_000)])
         continue // fresh attempt: the index now points at the compacted base
       }
-      const state = await fetchV6State(entry)
+      const state = await fetchLegacyV6State(entry)
       if (state) {
         const localFull = a.buildFullManifest(userId)
         if (localFull) {
@@ -937,7 +937,7 @@ async function postVerifyCheck(userId: string, expectedRev: number): Promise<boo
       const idx = await fetchAccountIndex()
       const cur = idx?.accounts[userId]
       if (idx && cur && isV6Entry(cur) && cur.messageId >= expectedRev) return true
-      const re = await syncV6Account(userId, { scheduleRepair: false })
+      const re = await syncLegacyV6Account(userId, { scheduleRepair: false })
       if (re) return true
       await sleep(8000)
     }
@@ -949,19 +949,19 @@ async function postVerifyCheck(userId: string, expectedRev: number): Promise<boo
 }
 
 /** Test/observability hook: is a background compaction running? */
-export function v6CompactionInFlight(userId: string): boolean {
+export function legacyV6CompactionInFlight(userId: string): boolean {
   return compactionInFlight.has(userId)
 }
 
 /** Drop every pending V6 op for an account (used by the V7 migration — the
  * account's ops move into the LSM engine and the V6 map must not leak). */
-export function clearV6PendingOps(userId: string): void {
+export function clearLegacyV6PendingOps(userId: string): void {
   pendingOps.delete(userId)
 }
 
 /** Durable-state fetch for an account's V6 entry (exported for the V7
  * migration path: V6 base + delta must be converged before seeding the LSM
  * base — never clobber durable data on migration). */
-export function fetchV6StateForMigration(entry: AccountEntryV6): Promise<V6State | null> {
-  return fetchV6State(entry)
+export function fetchLegacyV6StateForMigration(entry: AccountEntryV6): Promise<LegacyV6State | null> {
+  return fetchLegacyV6State(entry)
 }

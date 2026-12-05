@@ -1,4 +1,4 @@
-# AI Assistant V2 (V6 Ultima) & Deployment
+# AI Assistant V2 (V7 Ignis) & Deployment
 
 ## AI Assistant V2 — zero-server intelligence
 
@@ -6,7 +6,7 @@ Open **AI Assistant** in the signed-in dashboard. The entire agent runs
 **in your browser** — the deployment provider spends **zero CPU on
 intelligence** and stores **zero assistant state**:
 
-- **The agent loop is client-side** (`src/lib/v6/agent.ts`). Planning,
+- **The agent loop is client-side** (`src/lib/v7/agent.ts`). Planning,
   tool-calling, and summarizing all happen in the browser.
 - **Bring your own key (BYOK)**: connect any OpenAI-compatible provider
   (OpenAI, OpenRouter, Groq, LM Studio…) in the assistant's ⚙ settings.
@@ -29,7 +29,7 @@ Write tools (always confirmation-gated): `set_record`, `delete_record`,
 `delete_file`, `revoke_file_link`, `send_email`.
 Client-side action tools: `navigate` (switch dashboard tabs — zero network).
 
-Reads are **cache-first**: when the V6 instant cache is fresh (see below),
+Reads are **cache-first**: when the V7 instant cache is fresh (see below),
 a read tool answers with **zero server round trips**.
 
 ### Safety model
@@ -50,24 +50,24 @@ the dashboard UI.
 `list share tokens` · `show files` · `show logs` · `show analytics` ·
 `send email via personal_email to a@b.com …` · `open the analytics tab` · `help`
 
-## V6 Ultima — the instant-access architecture
+## V7 Ignis — the instant-access architecture
 
-**Server** (`src/lib/v6.ts`, `/api/v6/*`):
+**Server** (`src/lib/v7.ts`, `/api/v7/*`):
 
 - **ETag/304 on every dashboard read** (`records`, `stats`, `api-keys`,
   `collections`, `logs`, `analytics`, `share-tokens`): the tag is a SHA-256
   of the canonical response payload. Unchanged data → `304 Not Modified`
   with an empty body — the fastest possible round trip.
-- **`GET /api/v6/boot`** — ONE request returns everything the dashboard
+- **`GET /api/v7/boot`** — ONE request returns everything the dashboard
   needs (session, records, stats, analytics, collections, api keys, share
   tokens, recent logs), with an ETag: send `If-None-Match` and an unchanged
   workspace answers `304` → the client boots fully instantly from its
   cached copy with zero payload transfer.
-- **`POST /api/v6/batch`** — up to 25 KV operations (get/set/delete/list)
+- **`POST /api/v7/batch`** — up to 25 KV operations (get/set/delete/list)
   in one function invocation, per-op authorized, per-op results. The
   assistant's low-invocation transport.
 
-**Client** (`src/lib/v6/ultima.ts`):
+**Client** (`src/lib/v7/boot.ts`):
 
 - **Instant paint**: the last boot payload is persisted in localStorage
   (namespaced per user) and seeded into the React Query cache
@@ -90,5 +90,5 @@ automatic from `main` on GitHub. The Cloudflare Pages path
 
 The assistant UI follows the Sunrise Glass design system (coral/amber
 accents, warm ink text, `prefers-reduced-motion` support), extended with
-the V6 Ultima motion system (motion-blur entrances, directional view
+the V7 Ignis motion system (motion-blur entrances, directional view
 slides, time-sliced staggers — see `globals.css`).

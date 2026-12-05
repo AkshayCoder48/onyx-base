@@ -66,7 +66,7 @@ Telegram with an audit surface.
 | RC4 | **Racing syncs piled on the pin lock.** `flushAccountSync` deliberately raced concurrent same-instance writers — each ran a full sync; all serialized on `withIndexPinLock`; the 60s upload-abort inside the lock produced the 60s p95. | BEFORE concurrent SET p50 10,086ms; 771 Bot API calls for 100 writes | **F6** single-flight coalescing runner: N concurrent writers share 1–2 sync rounds (60 calls, p50 2.2s) |
 | RC5 | **Throttle storms answered as silent `durable:false` 200s** → cross-instance 404s (read-after-write 3/10). | BEFORE readAfterWrite seen=3/10 | Fail-fast 429 handling retained; call-count collapse (12.9×) removes the self-inflicted 429s; retry-friendly `throttle` info already in responses |
 | RC6 | **No getChat deduplication/micro-cache** — one request could fire 3–4 sequential getChats. | Call counts per phase (BEFORE set: 6.5 getChat/write) | **F2** single-flight getChat + 1.5s pin-text micro-cache (text = rev, edits are in place) |
-| RC7 | **Sequential per-op semantics in batch paths** — `/api/v6/batch` ran each `set` op through its own full sync. | Code inspection (before-tree) | **F7** batch set-ops merge into ONE bulk write + ONE sync |
+| RC7 | **Sequential per-op semantics in batch paths** — `/api/v7/batch` ran each `set` op through its own full sync. | Code inspection (before-tree) | **F7** batch set-ops merge into ONE bulk write + ONE sync |
 | RC8 | Log write amplification (`JSON.stringify` of the whole store per log entry, coalesced 200ms, off the response path) — noted, bounded, not a request-latency driver. | Code inspection | Left as-is (documented) |
 
 ## 3 · The changes (Phases 2–6, 11)
@@ -120,7 +120,7 @@ Telegram with an audit surface.
   POST + GET (comma-list) MGET (≤100 keys, order-preserving, per-key
   `found`), MSET (≤100 entries, shared `durable`, per-entry errors never
   abort the batch). Full per-collection authorization + byte quotas.
-- **`src/app/api/v6/batch/route.ts`** — all `set` ops in one batch now merge
+- **`src/app/api/v7/batch/route.ts`** — all `set` ops in one batch now merge
   into a single `setKeysBulk` write (one sync per batch).
 - **`src/app/v1/get|set` routes** — Server-Timing + perf spans.
 
