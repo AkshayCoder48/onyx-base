@@ -4,8 +4,10 @@
  * Parts-mode blobs (permanent Telegram-backed storage):
  *  - GET also reports receivedChunks / missingChunks (durable part records)
  *    so interrupted uploads resume from exactly what already exists.
- *  - POST {action:'finalize', parts:[{index, fileId, messageId?}]} verifies
- *    every part reference against Telegram and commits the durable manifest.
+ *  - POST {action:'finalize', parts:[{index, fileId, messageId?, checksum?}]} verifies
+ *    every part reference against Telegram and commits the durable manifest
+ *    (a part's checksum — echoed by the PUT response — is persisted so the
+ *    /f/:id/manifest client-reassembly document can verify each chunk).
  *  - POST {action:'cancel'} deletes the staged Telegram documents.
  */
 import { NextRequest } from 'next/server'
@@ -90,7 +92,7 @@ export const POST = withV5Handler({
     const { id } = await routeCtx!.params
     const body = (await req.json().catch(() => ({}))) as {
       action?: string
-      parts?: Array<{ index: number; fileId: string; messageId?: number }>
+      parts?: Array<{ index: number; fileId: string; messageId?: number; checksum?: string }>
       /** Stateless session context (init response) — lets finalize work on an
        *  instance that never saw init before snapshot convergence. */
       context?: { size?: number; chunkSize?: number; totalChunks?: number; checksum?: string | null; filename?: string | null; mimeType?: string | null }

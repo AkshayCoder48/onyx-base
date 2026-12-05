@@ -585,7 +585,7 @@ export interface FinalizePartsResult {
 export async function finalizePartsBlob(
   owner: string,
   blobId: string,
-  clientParts: Array<{ index: number; fileId: string; messageId?: number }>,
+  clientParts: Array<{ index: number; fileId: string; messageId?: number; checksum?: string }>,
   ctx?: SessionContext | null
 ): Promise<FinalizePartsResult> {
   const manifest = await resolveManifest(owner, blobId, ctx)
@@ -612,12 +612,22 @@ export async function finalizePartsBlob(
   }
 
   // Index the client refs; fill any gap from the durable KV records.
+  // The client part refs echo the checksum the SERVER computed at PUT time
+  // (see the PUT response) — keep it so parts_json/manifests can carry
+  // per-part checksums even when this instance's KV scan is momentarily
+  // behind (fresh instance, snapshot not yet converged).
   const byIndex = new Map<number, BlobPartRef>()
   for (const cp of clientParts) {
     if (!cp || typeof cp.index !== 'number' || typeof cp.fileId !== 'string' || !cp.fileId) {
       throw new V5Error('VALIDATION_ERROR', 'Each part reference needs { index, fileId }.')
     }
-    byIndex.set(cp.index, { index: cp.index, fileId: cp.fileId, messageId: cp.messageId, bytes: 0 })
+    byIndex.set(cp.index, {
+      index: cp.index,
+      fileId: cp.fileId,
+      messageId: cp.messageId,
+      bytes: 0,
+      checksum: typeof cp.checksum === 'string' && cp.checksum ? cp.checksum : undefined,
+    })
   }
   const kvRecords = new Map<number, PartRecord>()
   let offset = 0
@@ -642,7 +652,13 @@ export async function finalizePartsBlob(
     if (clientRef && kvRec && kvRec.fileId === clientRef.fileId && kvRec.bytes === expected) {
       parts.push({ index: i, fileId: kvRec.fileId, messageId: kvRec.messageId ?? clientRef.messageId, bytes: expected, checksum: kvRec.checksum })
     } else if (clientRef) {
-      parts.push({ index: i, fileId: clientRef.fileId, messageId: clientRef.messageId ?? undefined, bytes: expected })
+      parts.push({
+        index: i,
+        fileId: clientRef.fileId,
+        messageId: clientRef.messageId ?? undefined,
+        bytes: expected,
+        checksum: clientRef.checksum,
+      })
     } else if (kvRec && kvRec.bytes === expected) {
       parts.push({ index: i, fileId: kvRec.fileId, messageId: kvRec.messageId, bytes: expected, checksum: kvRec.checksum })
     } else {
@@ -986,7 +1002,7 @@ function cachePut(fileId: string, buf: Buffer): void {
   }
 }
 
-async function fetchPart(fileId: string): Promise<Buffer | null> {
+export async function fetchPart(fileId: string): Promise<Buffer | null> {
   const cached = cacheGet(fileId)
   if (cached) return cached
   const resolved = await getFileDownloadUrl(fileId)

@@ -283,6 +283,9 @@ Authorization: Bearer kv_live_abc123def456…
 | \`POST\` | \`/v1/files/:id/revoke\` | Drop the cached Telegram \`getFile\` URL on our side. The next \`/link\` call pulls a brand-new URL. |
 | \`DELETE\` | \`/v1/files/:id\` | Permanently delete a file (record + Telegram document message). |
 | \`GET\` | \`/f/:fileId?t=…&e=…\` | Public download proxy — streams bytes from Telegram through your server's origin. No auth (signature is the credential). Add \`?inline=1\` to render in-browser. |
+| \`GET\` | \`/f/:blobId/manifest\` | **Chunk-manifest (client-side reassembly)** — one small JSON document (the "master link") for a parts-mode blob: \`{ filename, mimeType, size, chunkSize, totalChunks, parts:[{ index, bytes, checksum(sha256), url }] }\`. A downloader fetches this once, pulls \`/f/:blobId/part/:index\` in parallel, verifies each chunk's sha256, concatenates client-side and saves one file. CORS-open, ETag'd. |
+| \`GET\` | \`/f/:blobId/part/:index\` | One immutable 4 MiB chunk (≤), served from Telegram through your origin with per-chunk strong ETag + caching. The bot token never leaves the server. |
+| \`GET\` | \`/dl/:blobId\` | The human download page for a parts-mode blob — fetches the manifest, downloads chunks in parallel (5 at a time) with progress/speed/ETA, verifies every chunk, assembles the Blob in the browser and saves the file. One link to share; no server-side whole-file streaming. |
 
 ### 4.3 · Collections
 
