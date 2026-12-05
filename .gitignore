@@ -103,3 +103,4 @@ db/*.db
 
 # V5 local SQLite + blob staging
 .data/
+scripts/.p0key

@@ -260,7 +260,20 @@ export async function getKeyWithRehydrate(
   // Miss: blocking FRESH rehydrate + retry (read-your-writes across instances).
   const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
   if (rehydrated) {
-    return getKey(user, key, collection)
+    const retry = await getKey(user, key, collection)
+    if (retry) return retry
+  }
+  // FORCED final pass: the fresh attempt can be interval-guard-blocked
+  // (750ms window stamped by a prior rehydrate) or transiently throttle-blocked
+  // while the manifest pin that carries THIS key is already durable — a burst
+  // SET→GET then answered a bogus 404 for a key that exists. Mutations get
+  // this forced recovery already (deleteKey); reads deserve the same net:
+  // one bypass-the-guards rehydrate (in-flight sharing still dedupes) before
+  // we are willing to say "not found".
+  const forced = await maybeRehydrateAccount(user.userId, { fresh: true, force: true }).catch(() => false)
+  if (forced) {
+    const retry = await getKey(user, key, collection)
+    if (retry) return retry
   }
   return rec
 }
