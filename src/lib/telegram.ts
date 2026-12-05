@@ -982,6 +982,18 @@ export interface AccountEntryV7 {
   format: 7
   /** Highest Telegram message_id among this account's docs (sync doc or segments). */
   messageId: number
+  /**
+   * CHAIN VALIDATION (write-clobber fix): the exact message_id of THIS
+   * entry's sync doc. A rival that pinned without consuming our doc can be
+   * detected: the tip's `base` would point BELOW our `docId`.
+   */
+  docId?: number
+  /**
+   * The message_id of the PARENT sync doc this entry was built on (0 for a
+   * migration base). Enables "the tip was built on my doc" checks without
+   * downloading the tip doc.
+   */
+  base?: number
   /** The sync doc's file_id (legacy-compatible pointer field). */
   fileId: string
   /** Total account bytes (segments + sync doc). */
@@ -1273,16 +1285,21 @@ async function getChatJson(
   opts?: { fresh?: boolean },
 ): Promise<GetChatResult | null> {
   const chatKey = chatKeyFor(apiBase, chatId)
+  // In-flight sharing runs BEFORE the fresh check: an in-flight getChat is a
+  // LIVE network call — sharing it never violates freshness (the micro-cache
+  // only serves COMPLETED results via the early-return below). Without this,
+  // a post-mutation read-your-writes fan-out (fresh=1) fired N parallel
+  // getChats for the same chat.
+  const inFlight = getChatInFlight.get(chatKey)
+  if (inFlight) {
+    perfCount('cache:getChatShared')
+    return inFlight
+  }
   if (!opts?.fresh) {
     const hit = pinCache.get(chatKey)
     if (hit && Date.now() - hit.at < PIN_CACHE_TTL_MS) {
       perfCount('cache:pinMicroHit')
       return hit.chat
-    }
-    const inFlight = getChatInFlight.get(chatKey)
-    if (inFlight) {
-      perfCount('cache:getChatShared')
-      return inFlight
     }
   }
   const url = `${apiBase}/getChat?chat_id=${encodeURIComponent(chatId)}`

@@ -8,7 +8,7 @@ import {
   type ApiKeyScope,
   type ApiKeyOpts,
 } from '@/lib/data-store'
-import { logAction } from '@/lib/kv'
+import { logAction, convergeAccountView } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
@@ -38,6 +38,9 @@ export async function GET(req: NextRequest) {
   const user = await authenticate(req.headers.get('authorization'))
   if (!user) return fail('Unauthorized.', 401)
 
+  // Read-your-writes: converge with the durable tip before answering.
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+  await convergeAccountView(user, { forceFresh })
   const keys = listApiKeys(user.dbUserId)
   return v7Ok({ apiKeys: keys.map(apiKeyToView) }, req.headers.get('if-none-match'))
 }

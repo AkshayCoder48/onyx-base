@@ -1,13 +1,14 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
-import { listCollections, createCollectionName, resolveChatId } from '@/lib/data-store'
-import { logAction } from '@/lib/kv'
+import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate } from '@/lib/data-store'
+import { convergeAccountView, logAction } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
 
 /**
- * GET /v1/collections — list collections (with record counts).
+ * GET /v1/collections — list collections (with record counts). Converges with
+ * the durable tip first (read-your-writes across serverless instances).
  * POST /v1/collections — create a collection. Body: { "name": "cache" }
  *
  * Auth: `Authorization: Bearer kv_live_…`
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
   const z = authorize(user, req, { scope: 'collections' })
   if (!z.ok) return authorizeFailResponse(z)
 
+  await convergeAccountView(user)
   const collections = listCollections(user.dbUserId)
   return ok({
     collections: collections.map((c) => ({
@@ -51,6 +53,10 @@ export async function POST(req: NextRequest) {
   const result = createCollectionName(user.dbUserId, name)
   if (!result.ok) return fail(result.error, 400)
 
+  // DURABILITY GATE: the pin lands before we answer (bounded 22s, honest
+  // `durable` flag) — matches the SET contract ("return success only after
+  // the database operation completes").
+  const durable = result.existed ? true : await awaitDurabilityGate(user.userId, `collection.create:${name}`)
   await logAction(user, 'collection.create', undefined, `name=${name}`, 'api')
   void sendEventMessage(
     {
@@ -62,5 +68,5 @@ export async function POST(req: NextRequest) {
     },
     resolveChatId(user.dbUserId),
   )
-  return ok({ collection: { id: name, name } })
+  return ok({ collection: { id: name, name }, existed: result.existed, durable })
 }

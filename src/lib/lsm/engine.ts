@@ -318,8 +318,18 @@ export class LsmEngine {
     return Object.fromEntries(this.drops)
   }
 
+  /**
+   * MERGE remote drops (resurrection fix): a local drop is never REMOVED by a
+   * consume — a stale remote doc (pre-drop state) used to wholesale-replace
+   * the map and resurrect a deleted collection during convergence. Newer
+   * remote drops still land; recreation (a newer record after the drop)
+   * clears the drop via put().
+   */
   setDrops(drops: Record<string, string> | undefined): void {
-    this.drops = new Map(Object.entries(drops ?? {}))
+    for (const [col, ts] of Object.entries(drops ?? {})) {
+      const prev = this.drops.get(col)
+      if (!prev || msOf(prev) < msOf(ts)) this.drops.set(col, ts)
+    }
   }
 
   /**
@@ -327,12 +337,21 @@ export class LsmEngine {
    * a remote sync doc that are NOT yet folded into a segment stay in this
    * instance's MemTable until a seal folds them — our next sync doc is then a
    * superset and can never fold ops away. Latest-ts wins per key.
+   *
+   * TOMBSTONE SHADOW (resurrection fix): a remote SET older-or-equal to a
+   * LOCAL tombstone must NOT overwrite it. The pre-fix ingest only guarded
+   * `cur.kind === 'live'` — a stale remote doc (the rival's pre-delete state)
+   * resurrected deleted keys DURING the chain-validation repair, re-losing
+   * the deletes the repair was supposed to save (rig proof: 10 concurrent
+   * deletes → all durable:true → 5 lost with even/odd instance split).
    */
   ingestRemoteOps(ops: LsmOp[]): void {
     for (const op of ops) {
       const ck = compositeKey(op.collection, op.key)
       const cur = decodeValue(this.memtable.get(ck))
       if (op.op === 'set') {
+        // A local tombstone at-or-newer than the remote SET shadows it.
+        if (cur && cur.kind === 'tomb' && cur.ts >= msOf(op.ts)) continue
         if (cur && cur.kind === 'live' && msOf(cur.rec.updatedAt) > msOf(op.ts)) continue
         const prevLive = cur && cur.kind === 'live' ? cur.rec : null
         const rec: RecordEntry = {
@@ -1029,19 +1048,36 @@ export class LsmEngine {
   }
 
   collectionCreatedView(): Record<string, string> {
-    return Object.fromEntries(this.collectionCreated)
+    const out: Record<string, string> = {}
+    for (const [name, ts] of this.collectionCreated) {
+      if (this.drops.has(name)) continue
+      out[name] = ts
+    }
+    return out
   }
 
   // ─── Counters / stats ────────────────────────────────────────────────────
 
   recordCount(): number {
     let n = 0
-    for (const c of this.collectionCounts.values()) n += c
+    for (const [name, count] of this.collectionCounts) {
+      if (this.drops.has(name)) continue // drop-shadowed: not live
+      n += count
+    }
     return n
   }
 
   collectionCountsView(): Record<string, number> {
-    return Object.fromEntries(this.collectionCounts)
+    // Drop-shadowed collections are NOT live (their records are shadowed by
+    // getSync/scan; the counts map may still carry a stale count from a
+    // consumed remote doc). Filtering here keeps listCollections/stats and
+    // the next sync doc's counts consistent with the read path.
+    const out: Record<string, number> = {}
+    for (const [name, count] of this.collectionCounts) {
+      if (this.drops.has(name)) continue
+      out[name] = count
+    }
+    return out
   }
 
   private bumpCollection(name: string, delta: number): void {

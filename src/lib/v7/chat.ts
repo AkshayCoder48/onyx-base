@@ -112,6 +112,12 @@ export interface V7SyncDoc {
   userId: string
   /** The entry.messageId this doc was built on (rival-detection + ordering). */
   rev: number
+  /** The message_id of the parent sync doc (0 = migration base). Chain token. */
+  base?: number
+  /** Recent ancestor doc ids (bounded): [parent, grandparent, …]. Lets a
+   * clobbered writer prove its doc is NOT in the tip's ancestry with one
+   * (cached) doc download instead of a chain walk. */
+  chain?: number[]
   /** Core manifest (records: [] — the engine owns records). */
   core: AccountManifest
   /** Unsealed ops (the Telegram WAL — durability-invariant superset). */
@@ -263,6 +269,11 @@ function buildEntry(
     userId,
     format: 7,
     messageId: Math.max(sent.messageId, ...segments.map((s) => s.messageId), 0),
+    // Chain tokens: the EXACT sync-doc message id + the parent doc id. The
+    // blended `messageId` above stays for wire compat (lastDurableRev etc.),
+    // but chain validation compares ONLY docId/base — never the blend.
+    docId: sent.messageId,
+    base: doc.base ?? 0,
     fileId: sent.fileId,
     bytes: segBytes + sent.bytes,
     recordCount: Object.values(doc.counts).reduce((s, n) => s + n, 0),
@@ -287,6 +298,86 @@ function consumeSyncDoc(userId: string, entry: AccountEntryV7, doc: V7SyncDoc, e
   engine.setCollectionCreated(doc.created)
   engine.setDrops(doc.drops)
   engine.ingestRemoteOps(asArray<V7SyncDoc['ops'][number]>(doc.ops))
+}
+
+// ─── Chain validation (the write-clobber fix) ─────────────────────────────────
+//
+// THE BUG THIS CLOSES: two serverless instances that both fetched tip T0 and
+// both pinned (A on T0, B on T0) produced two docs with the SAME parent. The
+// last pin wins the slot — the loser's ops were silently dropped, yet BOTH
+// writers' verifies passed (`cur.messageId >= sent.messageId` is monotone
+// even across unrelated chains). Rig proof: 12 concurrent writes alternating
+// across two instances → 12/12 durable:true → only 6/12 survived.
+//
+// THE CHECK: after pinning doc D (id = sent.messageId, built on parent P),
+// read the tip. Durable success requires the tip's ancestry to CONTAIN D:
+//   - tip is D itself, or
+//   - tip.base === D (built directly on us), or
+//   - tip.base > D AND D ∈ tip doc's chain (one cached doc download), or
+//   - legacy tip (no chain fields — pre-upgrade writer): fall back to the old
+//     monotone check (those writers only exist during the rollout window).
+// Otherwise a rival clobbered us → the round LOOPS: consume the tip doc
+// (merge-first) and re-pin the superset. The engine's unsealed-ops superset
+// guarantees the repair loses nothing.
+//
+// The parent doc we consume gives us chain: parentDoc.chain + [parentDocId],
+// capped, so our doc advertises its recent ancestry for the NEXT racer.
+
+const CHAIN_MAX = 12
+
+/** Build this doc's ancestry array from the parent doc we consumed. */
+function childChain(parentDoc: V7SyncDoc | null, parentDocId: number): number[] {
+  const inherited = parentDoc ? asArray<number>(parentDoc.chain) : []
+  return [parentDocId, ...inherited].slice(0, CHAIN_MAX)
+}
+
+/**
+ * Does the CURRENT tip entry provably include our just-pinned doc?
+ * `tipDoc` (when available) is the tip's parsed sync doc (cached download).
+ * Returns null when undecidable WITHOUT the tip doc (tip.base > ourDocId) —
+ * the caller then fetches the doc and calls again.
+ */
+function chainIncludesTip(
+  tip: AccountEntryV7,
+  ourDocId: number,
+  tipDoc: V7SyncDoc | null,
+): boolean | null {
+  // Legacy tip (pre-chain-fields entry): the old monotone acceptance. Only
+  // upgrade-window tips hit this — once every writer emits docId/base, the
+  // strict paths below govern.
+  if (tip.docId === undefined && tip.base === undefined) {
+    return tip.messageId >= ourDocId
+  }
+  if (tip.docId === ourDocId) return true // we ARE the tip
+  if (tip.base === ourDocId) return true // built directly on us
+  if (tip.base === undefined) return tip.messageId >= ourDocId
+  if (tip.base < ourDocId) return false // built on an OLDER doc → clobbered
+  if (tipDoc === null) return null // ambiguous: needs the tip doc
+  // tip.base > ourDocId: the tip built on a doc NEWER than ours. We are in
+  // the chain iff our doc is one of the tip's recent ancestors.
+  const chain = asArray<number>(tipDoc.chain)
+  const tipBase = tipDoc.base ?? tip.base
+  return tipBase === ourDocId || chain.includes(ourDocId)
+}
+
+/**
+ * Full async check: reads the tip entry, downloads the tip doc ONLY when the
+ * cheap entry-level check is ambiguous, and answers whether our pinned doc is
+ * in the tip's ancestry. Never throws (false = unverifiable → repair).
+ */
+async function tipIncludesOurDoc(
+  userId: string,
+  ourDocId: number,
+): Promise<{ includes: boolean; tip: AccountEntryV7 | null }> {
+  const verify = await fetchAccountIndex()
+  const tip = verify?.accounts[userId]
+  if (!verify || !tip || !isV7Entry(tip)) return { includes: false, tip: null }
+  const cheap = chainIncludesTip(tip, ourDocId, null)
+  if (cheap !== null) return { includes: cheap, tip }
+  // Ambiguous (tip.base > ourDocId): download the tip doc (cached).
+  const tipDoc = await fetchV7Doc<V7SyncDoc>(tip.fileId).catch(() => null)
+  const resolved = chainIncludesTip(tip, ourDocId, tipDoc ?? null)
+  return { includes: resolved === true, tip }
 }
 
 // ─── Rehydrate (read path) ───────────────────────────────────────────────────
@@ -448,6 +539,9 @@ async function migrateToV7(
     version: 7,
     userId,
     rev: 0,
+    // Migration base: no parent doc — the chain starts here.
+    base: 0,
+    chain: [],
     core,
     ops: [],
     segments: refs,
@@ -472,9 +566,10 @@ async function migrateToV7(
     assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
   })
   if (!pinned) return null
-  const verify = await fetchAccountIndex()
-  const cur = verify?.accounts[userId]
-  if (!verify || !cur || !isV7Entry(cur) || cur.messageId < newEntry.messageId) return null
+  // Chain-validated verify (a rival that pinned during the migration must
+  // not silently drop the migrated base — the re-loop belongs to the caller).
+  const { includes, tip: cur } = await tipIncludesOurDoc(userId, sent.messageId)
+  if (!includes || !cur) return null
 
   // 5. Success: the engine owns the records — purge them from store.records
   //    and drop any V6 pending ops (their content is folded into segments).
@@ -522,7 +617,10 @@ export async function syncIgnisAccount(
   if (!a) return null
   if (throttleYieldMs() > 0) return null
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // 3 attempts: a contested round (rival pinned between our fetch and our
+  // pin) needs fetch→merge→re-pin, and a second rival can extend that once.
+  // Beyond 3 the postVerifyCheck backstop (chain-validated) owns the repair.
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await sleep(1200 + Math.random() * 800)
 
     // Allow-empty: a chat with NO pin yet is a fresh install — the migration
@@ -553,11 +651,20 @@ export async function syncIgnisAccount(
 
     // Rival sync doc: fetch + consume ONLY when the tip doc is one we
     // haven't already consumed (single-writer fast path skips this download).
+    // The consumed doc ALSO gives us the parent chain we advertise on our
+    // next doc (chain validation: the write-clobber fix).
+    let parentDoc: V7SyncDoc | null = null
+    const parentDocId = entry.docId ?? entry.messageId
     if (entry.fileId !== lastSyncDocFileId.get(userId)) {
       const remoteDoc = await fetchV7Doc<V7SyncDoc>(entry.fileId)
       if (!remoteDoc) continue // unreadable — fail the attempt, never clobber
       consumeSyncDoc(userId, entry, remoteDoc, engine)
       hydratedDoc.delete(userId) // remote segments may not be loaded here
+      parentDoc = remoteDoc
+    } else if (parentDocId > 0) {
+      // Tip is our OWN last doc — reuse it from the doc cache (zero RTT) so
+      // our child chain inherits the full ancestry.
+      parentDoc = docCacheGet<V7SyncDoc>(entry.fileId)
     }
 
     // ── Seal when the MemTable crossed its ceiling (bounded upload).
@@ -585,12 +692,16 @@ export async function syncIgnisAccount(
     }
 
     // Upload the sync doc (ops + segment refs + counters + drops + core).
+    // base/chain: the CHAIN TOKENS — every consumer of the tip can prove
+    // whether a rival's doc was folded in or silently clobbered.
     const doc: V7SyncDoc = {
       cloudkv: true,
       kind: 'lsm-sync',
       version: 7,
       userId,
       rev: entry.messageId,
+      base: parentDocId,
+      chain: childChain(parentDoc, parentDocId),
       core,
       ops,
       segments,
@@ -621,11 +732,14 @@ export async function syncIgnisAccount(
     })
     if (!pinned) continue
 
-    // Verify: our entry is the tip for this account, or a later writer
-    // (who — by the merge-first invariant — built on top of our ops).
-    const verify = await fetchAccountIndex()
-    const cur = verify?.accounts[userId]
-    if (verify && cur && isV7Entry(cur) && cur.messageId >= sent.messageId) {
+    // Verify (CHAIN-VALIDATED): our pinned doc must be in the tip's
+    // ancestry. The old `cur.messageId >= sent.messageId` check passed even
+    // when a rival pinned on an OLDER base — silently dropping our ops (rig
+    // proof: 12 durable:true writes, 6 lost). On chain failure we LOOP:
+    // the re-fetch consumes the rival doc (merge-first) and the re-pin
+    // uploads the superset — nothing is lost.
+    const { includes, tip: cur } = await tipIncludesOurDoc(userId, sent.messageId)
+    if (includes && cur) {
       if (sealedRefs) engine.sealConfirmed(sealedRefs)
       docCacheSet(sent.fileId, doc)
       hydratedDoc.add(userId)
@@ -635,19 +749,26 @@ export async function syncIgnisAccount(
       stats.syncs++
       // Best-effort cleanup of the superseded sync doc (AFTER the verify —
       // its ops are a subset of our pinned doc by the durability invariant).
-      if (entry.fileId !== sent.fileId) {
-        void deleteTelegramMessage(entry.messageId).catch(() => {})
+      // Delete by the EXACT doc message id — entry.messageId is a BLENDED
+      // max(doc, segments) that can point at a LIVE segment message.
+      const oldDocId = entry.docId
+      if (oldDocId && oldDocId !== sent.messageId) {
+        void deleteTelegramMessage(oldDocId).catch(() => {})
       }
       // Segment count crossed the compaction threshold → fold in the
       // background (both serverless rails — exactly like V6).
       if (cur.lsm.segments >= COMPACTION_THRESHOLD) {
         compactIgnisAccountInBackground(userId)
       }
-      if (opts.scheduleRepair !== false) a.keepAlive(() => postVerifyCheck(userId, cur.messageId))
+      if (opts.scheduleRepair !== false) {
+        a.keepAlive(() => postVerifyCheck(userId, sent.messageId))
+      }
       return cur
     }
-    // Lost the pin race — retry with a fresh fetch-merge. The unconfirmed
-    // sealed refs + ops stay pending (superset) — nothing is lost.
+    // Lost the pin race (or unverifiable) — retry with a fresh fetch-merge.
+    // The unconfirmed sealed refs + ops stay pending (superset) — nothing is
+    // lost. A clobber-detected round counts as an attempt; the sleep spaces
+    // rivals so their postVerifyChecks converge instead of ping-ponging.
   }
   return null
 }
@@ -679,10 +800,15 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
       engine.bindIo(io)
 
       // Converge with the tip doc first (rival ops must survive the merge).
+      let compactParentDoc: V7SyncDoc | null = null
+      const compactParentDocId = entry.docId ?? entry.messageId
       if (entry.fileId !== lastSyncDocFileId.get(userId)) {
         const remoteDoc = await fetchV7Doc<V7SyncDoc>(entry.fileId)
         if (!remoteDoc) continue
         consumeSyncDoc(userId, entry, remoteDoc, engine)
+        compactParentDoc = remoteDoc
+      } else {
+        compactParentDoc = docCacheGet<V7SyncDoc>(entry.fileId)
       }
 
       const refs = await engine.compact(io)
@@ -699,6 +825,8 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
         version: 7,
         userId,
         rev: entry.messageId,
+        base: compactParentDocId,
+        chain: childChain(compactParentDoc, compactParentDocId),
         core,
         ops: engine.unsealedOps(),
         segments: segmentsView,
@@ -723,9 +851,11 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
         assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
       })
       if (!pinned) continue
-      const verify = await fetchAccountIndex()
-      const cur = verify?.accounts[userId]
-      if (!verify || !cur || !isV7Entry(cur) || cur.messageId < newEntry.messageId) continue
+      // Chain-validated verify: the compaction's doc must be in the tip's
+      // ancestry (same rule as the write path — a rival that pinned on an
+      // older base would otherwise silently drop the compaction result).
+      const { includes, tip: cur } = await tipIncludesOurDoc(userId, sent.messageId)
+      if (!includes || !cur) continue
 
       // Capture the superseded snapshot BEFORE compactConfirmed clears it.
       const replacedRefs = engine.compactSnapshot()
@@ -744,7 +874,11 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
         if (!kept.has(s.fileId)) void deleteTelegramMessage(s.messageId).catch(() => {})
       }
       // And the superseded sync doc (its ops/segments are all folded now).
-      if (entry.fileId !== sent.fileId) void deleteTelegramMessage(entry.messageId).catch(() => {})
+      // Delete by the EXACT doc message id — never the blended entry id.
+      const oldDocId = entry.docId
+      if (oldDocId && oldDocId !== sent.messageId) {
+        void deleteTelegramMessage(oldDocId).catch(() => {})
+      }
       return true
     }
     return false
@@ -786,17 +920,22 @@ function compactIgnisAccountInBackground(userId: string): void {
 /**
  * Post-verify convergence check (background): a rival instance can pin
  * between our fetch and our edit, silently reverting our entry. Seconds
- * later we re-check the tip: if our rev is gone, re-run the sync from the
- * engine (the MemTable still holds anything not confirmed durable).
+ * later we re-check the tip: if our doc is no longer in the tip's ancestry
+ * (CHAIN-VALIDATED — the old `cur.messageId >= expectedRev` check passed
+ * even when the rival's doc was built on an older base and had silently
+ * dropped our ops), re-run the sync from the engine (the MemTable still
+ * holds anything not confirmed durable). `expectedDocId` is the EXACT
+ * message id of the sync doc we pinned.
  */
-async function postVerifyCheck(userId: string, expectedRev: number): Promise<boolean> {
+async function postVerifyCheck(userId: string, expectedDocId: number): Promise<boolean> {
   try {
+    console.log(`[v7] postVerifyCheck scheduled for ${userId} doc=${expectedDocId}`)
     await sleep(6000)
     for (let round = 0; round < 3; round++) {
       if (throttleYieldMs() > 0) return true // flood — the breaker owns the wait
-      const idx = await fetchAccountIndex()
-      const cur = idx?.accounts[userId]
-      if (idx && cur && isV7Entry(cur) && cur.messageId >= expectedRev) return true
+      const { includes } = await tipIncludesOurDoc(userId, expectedDocId)
+      console.log(`[v7] postVerifyCheck ${userId} doc=${expectedDocId} round=${round} includes=${includes}`)
+      if (includes) return true
       const re = await syncIgnisAccount(userId, { scheduleRepair: false })
       if (re) return true
       await sleep(8000)

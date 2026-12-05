@@ -2382,6 +2382,10 @@ const ACCOUNT_REHYDRATE_FRESH_MIN_INTERVAL_MS = 750
 /** Single-flight flag for background freshness refreshes per account. */
 const backgroundFreshInFlight = new Set<string>()
 
+/** In-flight (blocking) rehydrates per account — concurrent callers await the
+ * SAME promise (fixes spurious concurrent-miss 404s, see maybeRehydrateAccount). */
+const accountRehydrateInFlight = new Map<string, Promise<boolean>>()
+
 /**
  * NON-BLOCKING freshness refresh (the warm GET hit path). Serves the read
  * from memory immediately; the pin check runs detached (micro-cached getChat,
@@ -2435,26 +2439,47 @@ export function backgroundFreshenAccount(publicUserId: string): void {
  */
 export async function maybeRehydrateAccount(
   publicUserId: string,
-  opts?: { fresh?: boolean },
+  opts?: { fresh?: boolean; force?: boolean },
 ): Promise<boolean> {
   const fresh = opts?.fresh === true
+  // `force` (post-mutation read-your-writes): skip the interval guards so the
+  // immediate refetch after a write ALWAYS checks the durable tip. Stampede
+  // safety stays intact — in-flight sharing + the getChat single-flight.
+  const force = opts?.force === true
+  // SINGLE-FLIGHT: concurrent callers (e.g. 10 parallel DELETEs on a cold
+  // instance) share ONE in-flight rehydrate instead of being guard-rejected
+  // into spurious 404s. Rig proof pre-fix: 10 concurrent deletes of keys that
+  // were durably written → 9 × 404 (guard rejected their rehydrate) + 1 × 200.
+  const inFlight = accountRehydrateInFlight.get(publicUserId)
+  if (inFlight) return inFlight
   const last = accountRehydrateGuard.get(publicUserId) ?? 0
   const now = Date.now()
-  if (fresh && now - last < ACCOUNT_REHYDRATE_FRESH_MIN_INTERVAL_MS) return false
-  if (!fresh && now - last < ACCOUNT_REHYDRATE_MIN_INTERVAL_MS) return false
+  // Guards rate-limit STARTING a new rehydrate (sequential polling of a
+  // genuinely-missing key must not stampede getChat). A shared in-flight
+  // promise above is NOT blocked by them — only new rehydrates are.
+  if (!force && fresh && now - last < ACCOUNT_REHYDRATE_FRESH_MIN_INTERVAL_MS) return false
+  if (!force && !fresh && now - last < ACCOUNT_REHYDRATE_MIN_INTERVAL_MS) return false
   accountRehydrateGuard.set(publicUserId, now)
+  const task = (async () => {
+    try {
+      const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh })
+      // Unreadable index (flood): fail open to local state WITHOUT calling
+      // rehydrate (it would just re-fetch the same unreadable index — a
+      // wasted call on every flood read).
+      if (!idx) return false
+      const entry = idx.accounts[publicUserId]
+      if (entry && entry.messageId === lastDurableRev.get(publicUserId)) return false
+      const r = await rehydrateAccountFromTelegram(publicUserId, idx)
+      return r.attempted && !r.error
+    } catch {
+      return false
+    }
+  })()
+  accountRehydrateInFlight.set(publicUserId, task)
   try {
-    const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh })
-    // Unreadable index (flood): fail open to local state WITHOUT calling
-    // rehydrate (it would just re-fetch the same unreadable index — a
-    // wasted call on every flood read).
-    if (!idx) return false
-    const entry = idx.accounts[publicUserId]
-    if (entry && entry.messageId === lastDurableRev.get(publicUserId)) return false
-    const r = await rehydrateAccountFromTelegram(publicUserId, idx)
-    return r.attempted && !r.error
-  } catch {
-    return false
+    return await task
+  } finally {
+    accountRehydrateInFlight.delete(publicUserId)
   }
 }
 
@@ -2825,6 +2850,35 @@ export async function flushAccountSync(userId: string): Promise<boolean> {
     // from the same write must NOT fire a redundant second sync (wasted
     // Telegram calls + extra pin-race windows on every API write).
     lastSyncEndAt.set(userId, Date.now())
+  }
+}
+
+/**
+ * DURABILITY GATE for non-record mutations (collection create/delete etc.):
+ * await the account sync with a bounded deadline (22s — inside the kv.ts
+ * 25s class of gates, above the sync's own 20s deadline) so the response
+ * reflects the PINNED state, not just local memory. The collection create
+ * used to return success in ~300ms with the durable pin still 1s away on a
+ * debounce — if the instance froze (serverless), the "created" collection
+ * silently vanished. Callers report `durable` honestly; false = retryable.
+ */
+export async function awaitDurabilityGate(userId: string, what: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`[store] durability gate deadline (22s) exceeded for ${userId} (${what})`)
+      resolve(false)
+    }, 22000)
+  })
+  const gate = flushAccountSync(userId).catch((err) => {
+    console.error(`[store] durability gate failed for ${userId} (${what}):`, err)
+    return false
+  })
+  try {
+    return await Promise.race([gate, timeout])
+  } finally {
+    if (timer) clearTimeout(timer)
+    gate.catch(() => {})
   }
 }
 
@@ -3382,7 +3436,7 @@ export function listCollections(dbUserId: string): {
 export function createCollectionName(
   dbUserId: string,
   name: string,
-): { ok: true } | { ok: false; error: string } {
+): { ok: true; existed: boolean } | { ok: false; error: string } {
   const trimmed = name.trim()
   if (!trimmed) return { ok: false, error: 'Collection name is required.' }
   if (trimmed.length > 64) return { ok: false, error: 'Collection name must be 64 characters or fewer.' }
@@ -3391,14 +3445,19 @@ export function createCollectionName(
   }
   if (trimmed === 'default') return { ok: false, error: 'The name "default" is reserved.' }
   // Idempotent: if the name already exists (explicit OR derived from records),
-  // treat as success — the collection is already there.
+  // treat as success — but REPORT it (`existed: true`) so API callers can
+  // distinguish create from duplicate.
   const existsExplicit = store.collectionNames.some(
     (c) => c.userId === dbUserId && c.name === trimmed,
   )
   const existsDerived = store.records.some(
     (r) => r.userId === dbUserId && r.collection === trimmed,
   )
-  if (existsExplicit || existsDerived) return { ok: true }
+  const existsInEngine = (() => {
+    const eng = v7EngineForDb(dbUserId)
+    return eng ? trimmed in eng.collectionCountsView() : false
+  })()
+  if (existsExplicit || existsDerived || existsInEngine) return { ok: true, existed: true }
   store.collectionNames.push({
     userId: dbUserId,
     name: trimmed,
@@ -3406,7 +3465,7 @@ export function createCollectionName(
   })
   saveToDisk()
   scheduleAccountSyncForDbUser(dbUserId)
-  return { ok: true }
+  return { ok: true, existed: false }
 }
 
 /** Remove the explicit collection-name entry (used when deleting a collection). */

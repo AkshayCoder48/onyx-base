@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { convergeAccountView } from '@/lib/kv'
 import { authenticate, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
 import { listLogs } from '@/lib/data-store'
@@ -13,6 +14,9 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(Number(req.nextUrl.searchParams.get('limit')) || 100, 500)
   const action = req.nextUrl.searchParams.get('action') || undefined
 
+  // Read-your-writes: converge with the durable tip before answering.
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+  await convergeAccountView(user, { forceFresh })
   const logs = listLogs(user.dbUserId, { limit, action })
   return v7Ok({
     logs: logs.map((l) => ({

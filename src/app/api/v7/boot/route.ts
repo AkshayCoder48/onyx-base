@@ -34,7 +34,10 @@ export const GET = withApiHandler({
     if (!ctx.user) return ctx.fail('Unauthorized.', 401)
     const user = ctx.user
 
-    const records = await listKeysWithRehydrate(user, undefined)
+    // fresh=1 (post-mutation refetch): force a real tip check so the boot
+    // payload reflects a write pinned milliseconds ago on another instance.
+    const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+    const records = await listKeysWithRehydrate(user, undefined, { forceFresh })
     const stats = getStats(user.dbUserId)
     const analytics = getAnalytics(user.dbUserId)
     const collections = listCollections(user.dbUserId).map((c) => ({

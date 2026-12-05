@@ -31,6 +31,7 @@ import {
 } from '@/lib/data-store'
 import { downloadJsonDocument } from '@/lib/telegram'
 import { notifyRealtime } from '@/lib/realtime'
+import { perfLatency } from '@/lib/perf'
 
 export interface SetOptions {
   /** The record key (required for set/touch operations). */
@@ -93,17 +94,21 @@ function toView(r: {
   }
 }
 
+/** View + durability diagnostics returned by setKey (the syncMs field is
+ * additive — never part of the stored record). */
+export type SetKeyResult = RecordView & { durable: boolean; syncMs?: number }
+
 /**
  * Set (upsert) a key. DURABLE before responding: large values are offloaded
  * to their own Telegram document, then the merged account manifest is
  * pinned — only then do we answer. This is what makes writes survive
  * serverless instance recycling (the old fire-and-forget sync evaporated).
- * Returns the resulting record view (+ `durable` flag).
+ * Returns the resulting record view (+ `durable` flag + `syncMs` diagnostic).
  */
 export async function setKey(
   user: AuthenticatedUser,
   opts: SetOptions,
-): Promise<RecordView> {
+): Promise<SetKeyResult> {
   const collectionName = opts.collection || 'default'
 
   let value: unknown
@@ -142,6 +147,7 @@ export async function setKey(
   // deadline is purely a backstop (orphaned work may still land the pin —
   // bonus, the client's idempotent retry is the real backstop).
   let durable = false
+  const syncStart = Date.now()
   try {
     let timer: ReturnType<typeof setTimeout> | null = null
     const timeout = new Promise<false>((resolve) => {
@@ -163,6 +169,8 @@ export async function setKey(
   } catch (err) {
     console.error(`[kv] durable sync failed for ${collectionName}/${record.key}:`, err)
   }
+  const syncMs = Date.now() - syncStart
+  perfLatency('op:kv.syncGate', syncMs)
 
   await logAction(user, 'set', record.key, `collection=${collectionName}`, opts.source)
   notifyRealtime({ userId: user.userId, event: 'set', collection: collectionName, key: record.key })
@@ -176,6 +184,7 @@ export async function setKey(
     updatedAt: record.updatedAt,
     createdAt: record.createdAt,
     durable,
+    syncMs,
   }
 }
 
@@ -254,6 +263,34 @@ export async function getKeyWithRehydrate(
     return getKey(user, key, collection)
   }
   return rec
+}
+
+// ─── Read-path convergence (read-your-writes for DASHBOARD reads) ───────────
+
+/**
+ * Converge this instance's view with the durable tip BEFORE serving a
+ * dashboard list/read. Fixes the "created it and it vanished" class: the UI
+ * optimistically shows a mutation, then a refetch landing on a DIFFERENT
+ * (stale) serverless instance returned the pre-mutation state and the UI
+ * regressed. Costs ~1 micro-cached getChat per 1.5s window in the steady
+ * state (the rev-compare skips the manifest download when we already hold
+ * the tip). `forceFresh` (?fresh=1 — the immediate post-mutation refetch)
+ * bypasses the micro-cache + guards: one REAL getChat, then rehydrate if the
+ * tip moved. Never throws; staleness is bounded by the pin micro-cache TTL.
+ */
+export async function convergeAccountView(
+  user: AuthenticatedUser,
+  opts?: { forceFresh?: boolean },
+): Promise<void> {
+  try {
+    if (opts?.forceFresh) {
+      await maybeRehydrateAccount(user.userId, { fresh: true, force: true })
+    } else {
+      await maybeRehydrateAccount(user.userId, { fresh: false })
+    }
+  } catch {
+    /* best-effort convergence — never blocks the read */
+  }
 }
 
 // ─── Multi-key operations: MGET / MSET (perf overhaul Phase 3/4/8) ──────────
@@ -544,8 +581,19 @@ export async function deleteKey(
   await findRecordAsync(user.dbUserId, collection, key).catch(() => undefined)
   let removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
   if (!removed) {
-    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
+    // Mutations get FORCED recovery: skip the fresh-guard (rate limiting) —
+    // in-flight sharing still dedupes concurrent deletes. A guard-blocked
+    // rehydrate here answered a spurious 404 for a key that existed durably.
+    const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true, force: true })
     if (rehydrated) {
+      removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
+    }
+    if (!removed) {
+      // One last single-shot retry after a beat: the cold-boot compile window
+      // can race the engine's first hydration (observed once in the rig —
+      // deleteRecord missed on a partially-hydrated engine; state converged
+      // via the repair loop, but the client saw a needless 404).
+      await new Promise((r) => setTimeout(r, 350))
       removed = deleteRecord(user.dbUserId, collection, key, chatId, botToken, botApiBaseUrl)
     }
     if (!removed) return { removed: false, durable: false }
@@ -574,21 +622,25 @@ export async function listKeys(
 }
 
 /**
- * List keys with read-your-writes recovery. Same shape as
- * getKeyWithRehydrate: a non-empty local view returns immediately (freshness
- * refresh detached); an EMPTY view blocks on a fresh rehydrate before
- * answering — a cold instance must not list 0 records that exist durably.
+ * List keys with read-your-writes recovery. Non-empty views now CONVERGE
+ * with the durable tip before answering (micro-cached getChat + rev-compare
+ * — near-free in the steady state): a stale non-empty list used to mask
+ * writes pinned by other instances ("created it and it vanished"). Empty
+ * views keep the blocking FRESH rehydrate (a cold instance must not list 0
+ * records that exist durably).
  */
 export async function listKeysWithRehydrate(
   user: AuthenticatedUser,
   collection?: string,
+  opts?: { forceFresh?: boolean },
 ): Promise<RecordView[]> {
   let records = await listKeys(user, collection)
   if (records.length > 0) {
-    backgroundFreshenAccount(user.userId)
+    await convergeAccountView(user, opts)
+    records = await listKeys(user, collection)
     return records
   }
-  const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
+  const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true, force: opts?.forceFresh })
   if (!rehydrated) return records
   records = await listKeys(user, collection)
   return records

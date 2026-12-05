@@ -7,7 +7,7 @@ import {
   publicShareTokenView,
   resolveChatId,
 } from '@/lib/data-store'
-import { logAction } from '@/lib/kv'
+import { logAction, convergeAccountView } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
@@ -18,6 +18,9 @@ export async function GET(req: NextRequest) {
   if (!user) return fail('Unauthorized.', 401)
 
   const origin = getPublicOrigin(req)
+  // Read-your-writes: converge with the durable tip before answering.
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+  await convergeAccountView(user, { forceFresh })
   const tokens = listShareTokens(user.dbUserId).map((t) =>
     publicShareTokenView(t, origin),
   )

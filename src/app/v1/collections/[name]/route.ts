@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
-import { deleteCollection, resolveChatId } from '@/lib/data-store'
+import { deleteCollection, resolveChatId, awaitDurabilityGate, maybeRehydrateAccount } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
 
@@ -8,6 +8,8 @@ export const runtime = 'nodejs'
 
 /**
  * DELETE /v1/collections/[name] — delete a collection and all its records.
+ * Converges with the tip first (anti-stale-404) and waits for the pinned
+ * drop before answering (honest `durable` flag).
  *
  * Auth: `Authorization: Bearer kv_live_…`
  */
@@ -27,9 +29,11 @@ export async function DELETE(
   if (name === 'default') return fail('The default collection cannot be deleted.', 400)
 
   const chatId = resolveChatId(user.dbUserId)
+  await maybeRehydrateAccount(user.userId, { fresh: false }).catch(() => undefined)
   const removed = deleteCollection(user.dbUserId, name, chatId)
   if (removed === null) return fail('Collection not found.', 404)
 
+  const durable = await awaitDurabilityGate(user.userId, `collection.delete:${name}`)
   await logAction(user, 'collection.delete', undefined, `name=${name}`, 'api')
   void sendEventMessage(
     {
@@ -41,5 +45,5 @@ export async function DELETE(
     },
     chatId,
   )
-  return ok({ deleted: true, removed })
+  return ok({ deleted: true, removed, durable })
 }

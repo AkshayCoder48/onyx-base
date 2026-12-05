@@ -94,6 +94,7 @@ export async function POST(req: NextRequest) {
     perfLatency('op:v1.set', durationMs)
     try {
       res.headers.set('Server-Timing', p.serverTiming())
+      res.headers.set('X-Request-Id', requestId)
     } catch {
       /* immutable-header runtimes: skip the header, keep the log */
     }
@@ -234,6 +235,7 @@ export async function POST(req: NextRequest) {
         type: result.valueType,
         collection: result.collection,
         durable,
+        ...(result.syncMs !== undefined ? { syncMs: result.syncMs } : {}),
         ...(throttle ? { throttle } : {}),
       }),
     )

@@ -6,10 +6,12 @@ import { listKeysWithRehydrate, setKey, deleteKey } from '@/lib/kv'
 export const runtime = 'nodejs'
 
 /**
- * GET /api/dashboard/records?collection=&q=
+ * GET /api/dashboard/records?collection=&q=&fresh=1
  * Returns all records for the authenticated developer, optionally filtered.
  * Uses the rehydrating list so a cold/sprayed instance still shows the
- * durable truth instead of its own empty memory.
+ * durable truth instead of its own empty memory. `fresh=1` (the client's
+ * immediate post-mutation refetch) forces a real tip check — read-your-
+ * writes across serverless instances.
  */
 export async function GET(req: NextRequest) {
   const user = await authenticate(req.headers.get('authorization'))
@@ -17,7 +19,8 @@ export async function GET(req: NextRequest) {
 
   const collection = req.nextUrl.searchParams.get('collection') || undefined
   const q = req.nextUrl.searchParams.get('q')?.toLowerCase() || ''
-  let records = await listKeysWithRehydrate(user, collection)
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
+  let records = await listKeysWithRehydrate(user, collection, { forceFresh })
   if (q) {
     records = records.filter((r) => r.key.toLowerCase().includes(q) || JSON.stringify(r.value).toLowerCase().includes(q))
   }
