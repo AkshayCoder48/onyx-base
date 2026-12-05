@@ -910,6 +910,16 @@ curl -X POST https://onyx.example.com/api/admin/promote \\
 
 ## 10 · Storage model — V7 'Ignis' LSM-Tree chat architecture (Swift performance release)
 
+> **Durability-integrity release canary**: this deployment ships
+> CHAIN-VALIDATED syncs (every sync doc carries base + ancestry chain; a
+> clobbered writer re-pins the superset instead of silently losing ops —
+> closes the multi-instance lost-write hole), tombstone-shadow ingestion
+> (stale remote SETs can no longer resurrect deleted keys/collections),
+> single-flight rehydrates (concurrent deletes no longer 404 spuriously),
+> durability-gated collection create/delete, read-your-writes convergence
+> on dashboard reads (+ fresh=1 post-mutation refetch), and per-request
+> sync diagnostics (Server-Timing sync phase, syncMs, X-Request-Id).
+
 > **Swift release canary**: this deployment ships the complete read/write
 > performance overhaul — single-flight sync coalescing (O(N)→O(1) Telegram
 > calls for write bursts), the ≤1.5s pin micro-cache (warm reads pay zero

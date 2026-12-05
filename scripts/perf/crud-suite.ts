@@ -13,14 +13,17 @@
  * concurrent read-your-writes.
  *
  * Usage:
- *   bun scripts/perf/crud-suite.ts <portA> <apiKey> [portB] [label]
+ *   bun scripts/perf/crud-suite.ts <baseA|portA> <apiKey> [baseB|portB] [label]
+ *   (bases may be full URLs — e.g. https://onyxbase-chi.vercel.app — or ports)
  * Exit code 0 = all checks passed; 1 = failures.
  */
 export {}
 
-const A = `http://127.0.0.1:${process.argv[2] || 3100}`
+const argA = process.argv[2] || '3100'
+const A = argA.startsWith('http') ? argA : `http://127.0.0.1:${argA}`
 const KEY = process.argv[3] || ""
-const B = process.argv[4] ? `http://127.0.0.1:${process.argv[4]}` : null
+const argB = process.argv[4] || ""
+const B = argB ? (argB.startsWith('http') ? argB : `http://127.0.0.1:${argB}`) : null
 const LABEL = process.argv[5] || 'crud'
 
 if (!KEY) {

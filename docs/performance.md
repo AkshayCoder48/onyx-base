@@ -215,3 +215,88 @@ Audited `AkshayCoder48/OnyxAgent-frontend-ai-multi-agent` @ `src/lib/onyxbase/kv
 3. The `durable:false` retry loop (up to 5 × 15s) now converges much faster since the server's coalescing removed the self-inflicted throttle storms that caused `durable:false` in the first place.
 
 No OnyxAgent code changes were required for correctness or compatibility.
+
+## 10 · Durability-integrity release (chain validation + resurrection fixes)
+
+### The production incident this closes
+
+Users reported: writes taking >60s, GET ~15s, collection/key creation
+"broken" from the hosted app, operations "unreliable or completely
+broken". Evidence gathered against the live deployment:
+
+- Production audit (scripts/perf/prod-audit.ts): 12/12 concurrent
+  durable:true writes followed by DELETE 404s — 9 of 10 just-written keys
+  answered "not found", and minutes later ALL were gone from the durable
+  state. Writes were being LOST while reporting success.
+- Root cause A (lost writes): two serverless instances that both fetched
+  tip T0 and both pinned built docs on the SAME parent. The last pin won
+  the slot; the loser's ops silently vanished. The verify condition
+  (`cur.messageId >= sent.messageId`) is monotone across UNRELATED
+  chains — it passed for both writers. Rig proof: 12 concurrent SETs
+  alternating across 2 app instances → 12× durable:true → 6/12 survived.
+- Root cause B (resurrection): `ingestRemoteOps` guarded only
+  `cur.kind === 'live'` — a stale remote SET overwrote a local TOMBSTONE
+  while converging, re-losing deletes mid-repair. `setDrops` wholesale
+  replaced the drops map (stale docs resurrected dropped collections).
+- Root cause C (spurious 404s): `maybeRehydrateAccount`'s interval guards
+  rejected CONCURRENT fresh rehydrates — 10 parallel deletes on a
+  cold/sprayed instance → 9× 404 for durably-written keys.
+- Root cause D (vanishing creations): collection create/delete returned
+  success in ~300ms while the durable pin was still a 1s debounce away;
+  dashboard reads served stale instance-local state, so the UI's
+  post-create refetch REGRESSED the optimistic entry.
+
+### The fixes (all in commit "Durability integrity")
+
+1. **Chain-validated syncs**: every sync doc carries `base` (parent doc
+   message id) + `chain` (recent ancestors); the index entry carries
+   `docId` + `base`. Verify accepts only PROVABLE ancestry (tip is ours /
+   built on us / our doc in the tip's chain — one cached doc download
+   when ambiguous). A detected clobber re-loops the round: fetch →
+   consume the rival doc → re-pin the superset (the MemTable keeps all
+   unsealed ops). `postVerifyCheck` uses the same chain check, so a LATE
+   rival pin (after our verify passed) is detected at +6s and repaired.
+   Superseded-doc cleanup now deletes by the EXACT doc message id (the
+   old code deleted the blended max(doc, segments) id — could delete a
+   LIVE segment message).
+2. **Tombstone shadow ingestion**: a local tombstone at-or-newer than a
+   remote SET shadows it; `setDrops` MERGES (local drops never removed by
+   a consume); `collectionCountsView`/`collectionCreatedView`/
+   `recordCount` filter drop-shadowed collections.
+3. **Single-flight rehydrates**: concurrent callers await ONE in-flight
+   rehydrate (the guards only rate-limit starting NEW ones). deleteKey's
+   miss path forces recovery + one bounded retry.
+4. **Durability-gated resource ops**: collection create/delete await the
+   pinned state (bounded 22s, honest `durable` flag); duplicates report
+   `existed:true` (200 remains wire-compatible).
+5. **Read-your-writes convergence**: dashboard list routes (records,
+   collections, api-keys, share-tokens, logs, analytics, stats, v7/boot)
+   converge with the durable tip before answering (rev-aware, micro-
+   cached getChat — near-free when unchanged). The client marks GETs
+   `fresh=1` for 3s after any mutation → one REAL tip check on the
+   immediate post-mutation refetch. Cross-instance staleness for the v1
+   GET hit path stays bounded (≤ ~2s documented window).
+6. **Diagnostics**: `syncMs` on SET responses + `op:kv.syncGate` metric +
+   `sync` phase in Server-Timing + `X-Request-Id`.
+
+### Rig verification (two app instances + mock Telegram @250ms RTT)
+
+| Suite | Result |
+|---|---|
+| race-repro (12 concurrent writes across 2 instances, cold-verified) | 6/12 → **12/12** survivors |
+| crud-suite (§11: v1 + dashboard surfaces, errors, concurrency) | **29/29 PASS** |
+| reliability.ts | **20/20** + cold-restart **15/15** |
+| size-bench (§12: 3c→100KB) | all durable:true, byte-EXACT read-back |
+| size-bench (§12: 100/1k/10k keys) | GET p50 9–22ms flat; list 11/51/237ms |
+| tsc / eslint / next build | 0 / 0 / green |
+
+### Honest latency statement (unchanged physics)
+
+A durable write is 4 Telegram Bot API round trips (getChat →
+sendDocument → editMessageText → verify). Rig (250ms RTT): warm
+sequential SET ≈ 1.0–2.0s; production RTT is higher (measured p50
+2.3s, cold instances 2–8s including rehydration). Write bursts coalesce
+to 1–2 sync rounds via the single-flight runner. The PRD's <150ms SET
+target is NOT physically reachable with Telegram-pinned durability and
+is not claimed. Warm GET application-processing is ~1ms (Server-Timing);
+observed network-bound latency is dominated by the client↔Vercel hop.
