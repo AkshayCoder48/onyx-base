@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { convergeAccountView } from '@/lib/kv'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
 import { listLogs } from '@/lib/data-store'
 
@@ -8,8 +8,9 @@ export const runtime = 'nodejs'
 
 /** GET /api/dashboard/logs?limit=100 — recent audit log entries. */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const limit = Math.min(Number(req.nextUrl.searchParams.get('limit')) || 100, 500)
   const action = req.nextUrl.searchParams.get('action') || undefined

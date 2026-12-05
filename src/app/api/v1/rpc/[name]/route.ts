@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, coerceValue, ok, fail, type AuthenticatedUser } from '@/lib/auth'
+import { authenticateOrRespond, coerceValue, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import { setKey } from '@/lib/kv'
 import {
   listRecords,
@@ -33,8 +33,9 @@ export async function POST(
   req: NextRequest,
   ctx: { params: Promise<{ name: string }> },
 ) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized — invalid or missing API key.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const { name } = await ctx.params
   if (!KNOWN.includes(name as RpcName)) {

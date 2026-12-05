@@ -1,8 +1,15 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { importRecords } from '@/lib/kv'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 const MAX_RECORDS = 5000
 
@@ -14,8 +21,9 @@ const MAX_RECORDS = 5000
  * Idempotent: safe to retry the batch when durable=false.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const body = await req.json().catch(() => null)
   if (!body || !Array.isArray(body.records)) {

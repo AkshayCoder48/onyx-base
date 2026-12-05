@@ -1,9 +1,17 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
+import { lastThrottleInfo } from '@/lib/telegram'
 import { listKeysWithRehydrate, setKey, deleteKey } from '@/lib/kv'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 /**
  * GET /api/dashboard/records?collection=&q=&fresh=1
@@ -14,8 +22,9 @@ export const runtime = 'nodejs'
  * writes across serverless instances.
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const collection = req.nextUrl.searchParams.get('collection') || undefined
   const q = req.nextUrl.searchParams.get('q')?.toLowerCase() || ''
@@ -33,8 +42,9 @@ export async function GET(req: NextRequest) {
  * Upserts a record from the dashboard UI.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const body = await req.json().catch(() => null)
   if (!body || typeof body.key !== 'string' || !body.key.trim()) {
@@ -48,5 +58,9 @@ export async function POST(req: NextRequest) {
     source: 'dashboard',
     json: body.value,
   })
-  return ok({ record })
+  // Throttle hint on durable:false — lets the client's retry loop back off
+  // precisely (see record-dialog.tsx) instead of fixed-sleeping into a live
+  // Telegram window (each blind retry burned a full 25s gate cycle).
+  const throttle = record.durable ? undefined : (lastThrottleInfo() ?? undefined)
+  return ok({ record, ...(throttle ? { throttle } : {}) })
 }

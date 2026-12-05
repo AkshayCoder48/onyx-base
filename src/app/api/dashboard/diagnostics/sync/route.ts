@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { telegramBreakerStatus } from '@/lib/telegram'
 import { countRecords } from '@/lib/data-store'
 
@@ -13,8 +13,9 @@ export const runtime = 'nodejs'
  * succeeds. Cooldowns are 120s windows; any success closes the breaker.
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   return ok({
     telegram: telegramBreakerStatus(),

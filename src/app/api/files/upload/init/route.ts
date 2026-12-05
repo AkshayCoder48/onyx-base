@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { planUpload, sweepStaleSessions } from '@/lib/chunked-upload'
 import { resolveStorageMode, resolveBotApiBaseUrl } from '@/lib/data-store'
 import { effectiveUploadLimitBytes } from '@/lib/telegram'
@@ -23,8 +23,9 @@ export const runtime = 'nodejs'
  * message instead of dying at the final assembly step.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   let meta: {
     fileName?: unknown

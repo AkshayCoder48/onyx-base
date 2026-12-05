@@ -6,6 +6,13 @@ import { resolveRequestId } from '@/lib/request-id'
 import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 /**
  * POST /v1/set

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { findUserByDbId } from '@/lib/data-store'
 
 export const runtime = 'nodejs'
@@ -12,8 +12,9 @@ export const runtime = 'nodejs'
  * dashboard to rehydrate a session from localStorage on page load.
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const dbUser = findUserByDbId(user.dbUserId)
   return ok({
     userId: user.userId,

@@ -45,7 +45,7 @@ import {
   fetchAccountManifest,
   pinAccountIndex,
   sendGzippedJsonDocument,
-  deleteTelegramMessage,
+  deleteTelegramMessageQuiet,
   downloadJsonDocument,
   isV6Entry,
   isV7Entry,
@@ -584,12 +584,15 @@ async function migrateToV7(
   stats.migrations++
 
   // 6. Best-effort cleanup of the superseded V4/V6 docs (AFTER the pin).
+  //    QUIET deletes: a cleanup 429 must never arm the throttle window that
+  //    the account's next real write then waits out (cleanup-poison cascade
+  //    — see deleteTelegramMessageQuiet).
   if (entry && isV6Entry(entry)) {
     const prev = entry as AccountEntryV6
-    for (const c of prev.base.chunks) void deleteTelegramMessage(c.messageId).catch(() => {})
-    if (prev.delta) void deleteTelegramMessage(prev.delta.messageId).catch(() => {})
+    for (const c of prev.base.chunks) void deleteTelegramMessageQuiet(c.messageId).catch(() => {})
+    if (prev.delta) void deleteTelegramMessageQuiet(prev.delta.messageId).catch(() => {})
   } else if (entry) {
-    void deleteTelegramMessage((entry as { messageId: number }).messageId).catch(() => {})
+    void deleteTelegramMessageQuiet((entry as { messageId: number }).messageId).catch(() => {})
   }
   return cur
 }
@@ -766,13 +769,15 @@ export async function syncIgnisAccount(
       lastSyncDocFileId.set(userId, cur.fileId)
       lastSyncContentSha.set(userId, syncDocContentSha(doc))
       stats.syncs++
-      // Best-effort cleanup of the superseded sync doc (AFTER the verify —
-      // its ops are a subset of our pinned doc by the durability invariant).
-      // Delete by the EXACT doc message id — entry.messageId is a BLENDED
-      // max(doc, segments) that can point at a LIVE segment message.
+      // Best-effort QUIET cleanup of the superseded sync doc (AFTER the
+      // verify — its ops are a subset of our pinned doc by the durability
+      // invariant). Delete by the EXACT doc message id — entry.messageId is a
+      // BLENDED max(doc, segments) that can point at a LIVE segment message.
+      // QUIET: a cleanup 429 must never arm the throttle window the next
+      // write waits out (cleanup-poison cascade).
       const oldDocId = entry.docId
       if (oldDocId && oldDocId !== sent.messageId) {
-        void deleteTelegramMessage(oldDocId).catch(() => {})
+        void deleteTelegramMessageQuiet(oldDocId).catch(() => {})
       }
       // Segment count crossed the compaction threshold → fold in the
       // background (both serverless rails — exactly like V6).
@@ -886,17 +891,18 @@ async function runCompactionOnce(userId: string): Promise<boolean> {
       a.noteDurable(userId, cur)
       stats.compactions++
 
-      // Best-effort cleanup of EXACTLY the superseded snapshot docs (AFTER
-      // the pin) — never segments sealed while the compaction uploaded.
+      // Best-effort QUIET cleanup of EXACTLY the superseded snapshot docs
+      // (AFTER the pin) — never segments sealed while the compaction uploaded.
+      // QUIET for the same cleanup-poison reason as the write path.
       const kept = new Set(refs.map((r) => r.fileId))
       for (const s of replacedRefs) {
-        if (!kept.has(s.fileId)) void deleteTelegramMessage(s.messageId).catch(() => {})
+        if (!kept.has(s.fileId)) void deleteTelegramMessageQuiet(s.messageId).catch(() => {})
       }
       // And the superseded sync doc (its ops/segments are all folded now).
       // Delete by the EXACT doc message id — never the blended entry id.
       const oldDocId = entry.docId
       if (oldDocId && oldDocId !== sent.messageId) {
-        void deleteTelegramMessage(oldDocId).catch(() => {})
+        void deleteTelegramMessageQuiet(oldDocId).catch(() => {})
       }
       return true
     }

@@ -13,6 +13,13 @@ import { verifyEmail } from '@/lib/email-verify'
 import { validatePasswordStrength } from '@/lib/password'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 /**
  * POST /api/auth/register
@@ -122,7 +129,16 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Recovery path: caller already has a valid key — re-print identity ──
-  const existing = await authenticate(req.headers.get('authorization'))
+  // try/catch: authenticate() THROWS RehydrateFailedError when the durable
+  // backend is temporarily unreachable (cold instance + throttle). That must
+  // not 500 the registration — treat it as "no existing user" and let the
+  // normal registration path (with its honest durability gate) proceed.
+  let existing: Awaited<ReturnType<typeof authenticate>> = null
+  try {
+    existing = await authenticate(req.headers.get('authorization'))
+  } catch (err) {
+    console.error('[auth/register] rehydrate-on-recovery failed (continuing to registration):', err)
+  }
   if (existing) {
     const user = findUserByDbId(existing.dbUserId)
     return ok({

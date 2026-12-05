@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { deleteStagedChunks, validUploadId, type ChunkRef } from '@/lib/chunked-upload'
 import { getTelegramConfig } from '@/lib/data-store'
 
@@ -16,8 +16,9 @@ export const runtime = 'nodejs'
  * accumulate orphaned `<uploadId>.part*` documents.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   let body: { uploadId?: unknown; chunks?: unknown }
   try {

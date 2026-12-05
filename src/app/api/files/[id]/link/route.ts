@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail, getPublicOrigin } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
 import { findFileById, resolveFileBotToken, resolveFileBotApiBaseUrl, markFileLinkRevoked } from '@/lib/data-store'
 import {
   getCachedFileDownloadUrl,
@@ -44,8 +44,9 @@ export const runtime = 'nodejs'
  *   }
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const { id } = await params
   const file = findFileById(user.dbUserId, id)

@@ -72,3 +72,23 @@ export function maskKey(key: string) {
   if (key.length <= 16) return key
   return `${key.slice(0, 12)}…${key.slice(-4)}`
 }
+
+/**
+ * Backoff for durable:false retries. The server attaches Telegram's own
+ * throttle hint (`throttle.retryAfterSecs`) to durable:false responses —
+ * sleeping PAST the live window beats a blind fixed cadence: a blind retry
+ * fired into a live window re-violates the chat's limit (EXTENDING the
+ * window) and burns another full 22-25s server gate cycle. Falls back to the
+ * fixed cadence when no hint is present; capped at 30s so a pathological
+ * window can never freeze the UI action forever.
+ */
+export function durableRetryWaitMs(
+  baseMs: number,
+  res: { throttle?: { retryAfterSecs?: number } } | null | undefined,
+): number {
+  const secs = Number(res?.throttle?.retryAfterSecs)
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(30_000, Math.max(baseMs, Math.ceil(secs * 1000) + 500))
+  }
+  return baseMs
+}

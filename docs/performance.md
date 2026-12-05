@@ -363,3 +363,75 @@ SETs → 292ms `durable:false syncMs=0` insta-fails for ~2 minutes.
 The mock Bot API gained a fault-injection surface
 (`POST /__throttle?secs=N&calls=K` → next K calls answer 429 with
 `retry_after: N`) so throttle-storm behavior is now regression-testable.
+
+## 12 · Infrastructure-recovery release (the "SET > 60s / creations broken from the hosted app" root causes)
+
+Post-mortem on the reported production failures (SET/DELETE > 60s,
+collection/key creation broken from the hosted application, GET ≈ 15s).
+The previous throttle-storm release treated the client-side symptoms; this
+release removes the remaining server-side amplifiers.
+
+### Root causes (server-side, with evidence)
+
+1. **The cleanup-poison cascade** — every durable write fires a
+   fire-and-forget `deleteMessage` for the superseded sync doc. During a
+   throttle storm that best-effort delete hit 429s itself, and its
+   `recordThrottle` ARMED the shared per-instance window — so the NEXT REAL
+   write waited out (or failed inside) a window opened by garbage collection.
+   The storm fed itself: write → 429 → cleanup 429 → window extended → …
+   *Fix:* `deleteTelegramMessageQuiet` (telegram.ts) — cleanup-class calls
+   (a) never arm the window, (b) never count toward the flood breaker,
+   (c) are skipped outright while a window is live (re-violating a live
+   window extends it). Rig proof: `[telegram] best-effort call throttled
+   (quiet — window NOT armed)` in the logs; the post-window SET lands
+   durable in 3s with no cascade.
+2. **Uncached `getFile` on every document download** — `downloadJsonDocument`
+   / `downloadDocumentBytes` used the raw `getFileDownloadUrl`, so every
+   sync-doc / segment / manifest download paid 2 Telegram RTTs (getFile +
+   fetch) even for files this instance downloaded seconds ago. Cold GETs,
+   rehydrates, verify rounds and the auth slow path all re-paid it — the
+   "GET ≈ 15s on a cold instance" amplifier. *Fix:* both now route through
+   the 55-min `getCachedFileDownloadUrl` (Telegram URLs live ~1h). Rig
+   proof: 43 `getFile` calls served 88 uploaded documents.
+3. **Unhandled 500s on the hosted dashboard routes** — 40 routes called raw
+   `authenticate()` with no try/catch. On a cold serverless instance (or
+   during a Telegram flood) `authenticate()` THROWS
+   `RehydrateFailedError` — which escaped as an opaque unhandled HTTP 500
+   with no JSON body. The dashboard's collection/key create POSTs were the
+   reported "broken from the hosted application" class: locally the warm
+   store never misses, so the bug only reproduced in production. *Fix:*
+   all 50 call sites now use `authenticateOrRespond()` (401 for genuinely
+   invalid keys; structured 503 `auth_backend_unavailable` for the
+   temporarily-unreachable case — the client retries instead of crashing).
+4. **Platform aborts mid-gate** — the write paths gate at 20–25s
+   (deliberate), but the routes declared no `maxDuration`, so Vercel's
+   default (10–15s) killed requests mid-gate (500/
+   `FUNCTION_INVOCATION_TIMEOUT`); the client re-POSTed and a single SET
+   amplified into a minute-plus of retries. *Fix:* `maxDuration = 60` on
+   the 14 gate-bearing routes (the Hobby-plan ceiling; the gates
+   themselves stay bounded at 20–25s, healthy writes land in ~2–4s).
+5. **Blind client retries** — the dashboard retried durable:false with a
+   fixed 2s/4s/6s cadence; fired into a live throttle window each blind
+   retry re-violated the chat limit (extending the window) AND burned
+   another full 22–25s server gate. *Fix:* durable:false responses now
+   carry Telegram's own `throttle.retryAfterSecs` (set/delete/collections/
+   api-keys/records routes), and `durableRetryWaitMs` backs off past the
+   window (capped 30s) before re-POSTing.
+
+### Verification (this release, against the 250ms-RTT mock rig)
+
+| Check | Result |
+|---|---|
+| crud-suite (fixed `bases[i % bases.length]` single-instance bug) | **29/29 PASS** |
+| reliability.ts | **20/20 PASS** |
+| throttle-window SET (2s × 4 injected 429s) | honest durable:false @5.2s with `retryAfterSecs:2`; next SET durable @6.0s — no cascade, no data loss |
+| 1 MB value SET / GET / DELETE | durable 1.3s / 282ms / 1.1s (byte-exact) |
+| 100 parallel SETs, one instance | 100/100 durable in 2.2s (coalesced) |
+| tsc --noEmit / eslint | 0 / 0 |
+
+Honest scaling note: at real Vercel↔api.telegram.org RTT (~0.3–1s) these
+mock numbers scale by RTT — warm SET ≈ 4 Bot-API round trips ≈ 1.5–4s; the
+100-key burst ≈ 2–3 coalesced sync rounds. The acceptance targets of §13
+(< 150ms warm SET) are not achievable on a Telegram-pinned-per-write
+architecture at real-world RTT; the remaining lever is the per-write pin
+cost itself (4 calls), which is the documented architecture budget.

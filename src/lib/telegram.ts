@@ -149,6 +149,21 @@ const BREAKER_COOLDOWN_MS = 30_000
 
 let lastBreakerError: string | null = null
 
+/** Depth counter for best-effort (cleanup-class) calls that must NOT arm the
+ * shared throttle window or count toward the breaker. Rationale (the
+ * cleanup-poison cascade): every V7 write supersedes one sync doc and fires a
+ * fire-and-forget delete right after the pin. During a throttle storm that
+ * best-effort delete hits a 429 itself — and its recordThrottle ARMED the
+ * shared per-instance window, so the NEXT REAL write waited out (or failed
+ * inside) a window opened by garbage collection. The storm then fed itself:
+ * write → 429 → cleanup delete → 429 → window extended → next write 429 → …
+ * Cleanup-class calls now (a) never arm the window, (b) never count toward
+ * the breaker, and (c) are skipped outright while a window is live (calling
+ * into a live window re-violates and EXTENDS it). A skipped cleanup is
+ * harmless: the superseded doc is already unreferenced garbage in chat
+ * history — compaction sweeps it later, nothing ever reads it again. */
+let suppressThrottleArm = 0
+
 export function telegramBreakerStatus(): {
   open: boolean
   failures: number
@@ -253,6 +268,16 @@ async function breakerFetch(url: string, init?: RequestInit): Promise<Response> 
       breakerOpenUntil = 0
       lastBreakerError = null
     } else if (res.status === 429) {
+      if (suppressThrottleArm > 0) {
+        // Cleanup-class 429: honest log + counter, but never arm the shared
+        // window and never count toward the breaker (see the comment block on
+        // suppressThrottleArm — the cleanup-poison cascade).
+        perfCount('tg:quietThrottleSkip')
+        console.warn(
+          `[telegram] best-effort call throttled (quiet — window NOT armed): ${new URL(url).pathname}`,
+        )
+        return res
+      }
       // FLOOD-CLASS: a real Telegram throttle. Counts toward the breaker
       // and arms the throttle window.
       floodFailures += 1
@@ -1661,7 +1686,12 @@ export async function downloadDocumentBytes(
   botApiBaseUrlOverride?: string,
 ): Promise<Buffer | null> {
   try {
-    const dl = await getFileDownloadUrl(fileId, botTokenOverride, botApiBaseUrlOverride)
+    // URL-cached getFile (55-min TTL — Telegram download URLs live ~1h):
+    // the uncached variant made EVERY doc download pay 2 Telegram RTTs
+    // (getFile + fetch) even for files this instance downloaded seconds ago
+    // — rehydrates, verify rounds and auth slow-path all re-paid it. Warm
+    // downloads now cost ONE RTT.
+    const dl = await getCachedFileDownloadUrl(fileId, botTokenOverride, botApiBaseUrlOverride)
     if (!dl) {
       console.error('[telegram] downloadDocumentBytes: getFile failed for', fileId)
       return null
@@ -1817,7 +1847,12 @@ export async function downloadJsonDocument(
   botApiBaseUrlOverride?: string,
 ): Promise<string | null> {
   try {
-    const dl = await getFileDownloadUrl(fileId, botTokenOverride, botApiBaseUrlOverride)
+    // URL-cached getFile (55-min TTL — Telegram download URLs live ~1h):
+    // the uncached variant made EVERY doc download pay 2 Telegram RTTs
+    // (getFile + fetch) even for files this instance downloaded seconds ago
+    // — cold GETs, rehydrates and verify rounds all re-paid it. Warm
+    // downloads now cost ONE RTT.
+    const dl = await getCachedFileDownloadUrl(fileId, botTokenOverride, botApiBaseUrlOverride)
     if (!dl) {
       console.error('[telegram] downloadJsonDocument: getFile failed for', fileId)
       return null
@@ -1860,6 +1895,37 @@ export async function deleteTelegramMessage(
     return data.ok === true
   } catch {
     return false
+  }
+}
+
+/**
+ * Best-effort QUIET delete for superseded-doc cleanup (the V7 sync/compaction
+ * paths). Three guarantees vs the raw delete:
+ *
+ *   1. Skipped outright while a throttle window is live — calling into a live
+ *      window re-violates the chat's limit and EXTENDS it, starving the next
+ *      real write. Dropping the cleanup is harmless: the doc is already
+ *      unreferenced garbage (compaction sweeps it later).
+ *   2. A 429 it still hits does NOT arm the shared window and does NOT count
+ *      toward the breaker (the cleanup-poison cascade — see suppressThrottleArm).
+ *   3. Never throws — same best-effort contract as deleteTelegramMessage.
+ */
+export async function deleteTelegramMessageQuiet(
+  messageId: number,
+  chatIdOverride?: string,
+  botTokenOverride?: string,
+  botApiBaseUrlOverride?: string,
+): Promise<boolean> {
+  if (!messageId) return false
+  if (throttleYieldMs() > 0) {
+    perfCount('tg:cleanupSkippedThrottle')
+    return false
+  }
+  suppressThrottleArm++
+  try {
+    return await deleteTelegramMessage(messageId, chatIdOverride, botTokenOverride, botApiBaseUrlOverride)
+  } finally {
+    suppressThrottleArm--
   }
 }
 

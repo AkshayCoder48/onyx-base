@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail, type AuthenticatedUser } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import {
   listRecords,
   listApiKeys,
@@ -360,8 +360,9 @@ function resolveMe(
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized — invalid or missing API key.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const body = await req.json().catch(() => null)
   if (!body || typeof body.query !== 'string') {

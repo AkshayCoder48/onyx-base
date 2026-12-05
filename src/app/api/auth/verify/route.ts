@@ -30,7 +30,21 @@ export async function POST(req: NextRequest) {
 
   if (!apiKey) return fail('API key is required.', 400)
 
-  const user = await authenticate(`Bearer ${apiKey}`)
+  // try/catch: authenticate() THROWS RehydrateFailedError when the durable
+  // backend is temporarily unreachable (cold instance + Telegram throttle) —
+  // that must surface as a structured 503, never an opaque 500 that kills the
+  // dashboard session-validation flow.
+  let user: Awaited<ReturnType<typeof authenticate>>
+  try {
+    user = await authenticate(`Bearer ${apiKey}`)
+  } catch (err) {
+    console.error('[auth/verify] rehydrate failed:', err)
+    return fail(
+      'Could not reach the durable backend to verify your session. This is a temporary issue — your session is still valid; please retry.',
+      503,
+      { code: 'auth_backend_unavailable' },
+    )
+  }
   if (!user) return fail('Invalid, revoked, or unknown API key.', 401)
 
   const dbUser = findUserByDbId(user.dbUserId)

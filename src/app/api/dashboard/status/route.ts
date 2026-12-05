@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { resolveChatId, resolveBotToken, resolveBotApiBaseUrl, getTelegramConfig } from '@/lib/data-store'
 import { pingTelegram, effectiveUploadLimitBytes, isUsingLocalBotApi, getBotApiBackendLabel } from '@/lib/telegram'
 
@@ -20,8 +20,9 @@ function maskChatId(id: string): string {
 
 /** GET /api/dashboard/status — live service + Telegram reachability. */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)

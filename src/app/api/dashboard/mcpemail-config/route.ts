@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { getMcpeConfigView, MCPEMAIL_DEFAULT_SUBJECT, MCPEMAIL_DEFAULT_BODY } from '@/lib/mcpemail-config'
 
 export const runtime = 'nodejs'
@@ -32,8 +32,9 @@ const DEPRECATION = {
 
 /** GET — read-only legacy state + deprecation notice. */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const view = getMcpeConfigView(user.dbUserId)
   return ok({

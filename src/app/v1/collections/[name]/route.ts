@@ -5,6 +5,13 @@ import { logAction } from '@/lib/kv'
 import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 /**
  * DELETE /v1/collections/[name] — delete a collection and all its records.

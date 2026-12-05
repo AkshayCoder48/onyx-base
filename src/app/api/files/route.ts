@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail, getPublicOrigin } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
 import {
   listFileRecords,
   uploadFile,
@@ -17,8 +17,9 @@ export const maxDuration = 300
 
 /** GET /api/files — list the developer's stored files. */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const origin = getPublicOrigin(req)
   const files = listFileRecords(user.dbUserId).map((f) => fileView(f, origin))
@@ -42,8 +43,9 @@ export async function GET(req: NextRequest) {
  *   - public  : "true"|"false" — whether the link works without auth (default true)
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   let form: FormData
   try {

@@ -1,12 +1,19 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
 import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate } from '@/lib/data-store'
 import { convergeAccountView } from '@/lib/kv'
 import { logAction } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
+import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
+// maxDuration 60: the durability gates (20-25s server-side caps over the
+// Telegram sync) must be allowed to COMPLETE. With the platform default
+// (10-15s) Vercel aborted mid-gate requests (500/FUNCTION_INVOCATION_TIMEOUT),
+// the client re-POSTed, and a single SET amplified into a minute-plus of
+// retries. 60s is the Hobby-plan ceiling; the gates themselves stay bounded
+// at 20-25s so the function normally returns in 2-4s.
+export const maxDuration = 60
 
 /** GET /api/dashboard/collections?fresh=1 — list collections with record counts.
  * Converges with the durable tip BEFORE answering (read-your-writes across
@@ -15,8 +22,9 @@ export const runtime = 'nodejs'
  * regressed: "collection creation broken"). `fresh=1` (the client's immediate
  * post-mutation refetch) forces a real tip check. */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
   await convergeAccountView(user, { forceFresh })
@@ -44,8 +52,9 @@ export async function GET(req: NextRequest) {
  * that window silently dropped the "created" collection.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const body = await req.json().catch(() => ({}))
   const name = (body.name as string)?.trim()
@@ -66,5 +75,5 @@ export async function POST(req: NextRequest) {
     },
     resolveChatId(user.dbUserId),
   )
-  return ok({ collection: { id: name, name }, existed: result.existed, durable })
+  return ok({ collection: { id: name, name }, existed: result.existed, durable, ...(durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) })
 }

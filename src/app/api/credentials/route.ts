@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listCredentialViews, MAX_CREDENTIALS } from '@/lib/email-credentials'
 
 export const runtime = 'nodejs'
@@ -12,8 +12,9 @@ export const runtime = 'nodejs'
  * POST /api/credentials — alias of POST /api/credentials/connect.
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401, { code: 'invalid_api_key' })
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const z = authorize(user, req, { scope: 'read' })
   if (!z.ok) return authorizeFailResponse(z)
 

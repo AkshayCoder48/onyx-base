@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail, getPublicOrigin } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
 import { validateChunkRefs, downloadAndAssemble, deleteStagedChunks, type ChunkRef, type BotTarget } from '@/lib/chunked-upload'
 import { uploadFile, fileView, getTelegramConfig } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
@@ -27,8 +27,9 @@ export const maxDuration = 300
  *      exactly as it was, now holding the one final document.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   let body: {
     uploadId?: unknown

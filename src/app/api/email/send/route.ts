@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, authorize, authorizeFailResponse, fail } from '@/lib/auth'
+import { authenticateOrRespond, authorize, authorizeFailResponse, fail } from '@/lib/auth'
 import { orchestrateEmailSend } from '@/lib/email-automation'
 import { consumeIpRateLimit, clientIpFrom } from '@/lib/email-rate-limit'
 import { newRequestId } from '@/lib/request-id'
@@ -43,14 +43,9 @@ export const runtime = 'nodejs'
  */
 export async function POST(req: NextRequest) {
   // ── 1. Platform API key authentication ──────────────────────────────────
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) {
-    return fail(
-      'Unauthorized. Pass your Onyx Base platform API key (kv_live_*) as a Bearer token. This is the platform key — NOT the MCPEmail key.',
-      401,
-      { code: 'invalid_api_key' },
-    )
-  }
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const z = authorize(user, req, { scope: 'write' })
   if (!z.ok) return authorizeFailResponse(z)
 

@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { TypeBadge } from './shared'
+import { TypeBadge, durableRetryWaitMs } from './shared'
 import { useApi, type RecordView, type CollectionView } from '@/lib/api'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Save } from 'lucide-react'
@@ -107,7 +107,7 @@ function RecordForm({
     }
     try {
       const payload = JSON.stringify({ key: key0, value: value0, collection: collection0 })
-      let res = await api<{ record?: { durable?: boolean } }>('/api/dashboard/records', {
+      let res = await api<{ record?: { durable?: boolean }; throttle?: { retryAfterSecs?: number } }>('/api/dashboard/records', {
         method: 'POST',
         body: payload,
       })
@@ -118,9 +118,11 @@ function RecordForm({
       // The old 12s×4 cadence (48s+ of sleeping) WAS the ">60s save" UX.
       const retryWaits = [2000, 4000, 6000]
       for (let i = 0; res.record?.durable === false && i < retryWaits.length; i++) {
-        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        // throttle-hint-aware backoff (see durableRetryWaitMs): a blind retry
+        // into a live Telegram window re-violates and extends it.
+        await new Promise((r) => setTimeout(r, durableRetryWaitMs(retryWaits[i], res)))
         try {
-          res = await api<{ record?: { durable?: boolean } }>('/api/dashboard/records', {
+          res = await api<{ record?: { durable?: boolean }; throttle?: { retryAfterSecs?: number } }>('/api/dashboard/records', {
             method: 'POST',
             body: payload,
           })

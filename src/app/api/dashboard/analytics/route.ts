@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { convergeAccountView } from '@/lib/kv'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
 import { getAnalytics } from '@/lib/data-store'
 
@@ -14,8 +14,9 @@ export const runtime = 'nodejs'
  *  - 14-day activity series
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   // Read-your-writes: converge with the durable tip before answering.
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'

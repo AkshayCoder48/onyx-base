@@ -36,7 +36,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { PageHeader } from './shell'
-import { TypeBadge, timeAgo } from './shared'
+import { TypeBadge, timeAgo, durableRetryWaitMs } from './shared'
 import { RecordDialog } from './record-dialog'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toast } from 'sonner'
@@ -227,7 +227,7 @@ export function DatabaseView() {
     }
     try {
       const url = `/api/dashboard/records/${encodeURIComponent(target.key)}?collection=${encodeURIComponent(target.collection)}`
-      let res = await api<{ deleted?: boolean; durable?: boolean }>(url, { method: 'DELETE' })
+      let res = await api<{ deleted?: boolean; durable?: boolean; throttle?: { retryAfterSecs?: number } }>(url, { method: 'DELETE' })
       // durable:false = the Telegram pin hasn't landed yet (throttle window
       // / chain race). The server now waits out short windows itself, so
       // re-try the idempotent delete with SHORT escalating waits (2s/4s/6s
@@ -236,9 +236,11 @@ export function DatabaseView() {
       // instance it lands on.
       const retryWaits = [2000, 4000, 6000]
       for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
-        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        // throttle-hint-aware backoff (see durableRetryWaitMs): a blind retry
+        // into a live Telegram window re-violates and extends it.
+        await new Promise((r) => setTimeout(r, durableRetryWaitMs(retryWaits[i], res)))
         try {
-          res = await api<{ deleted?: boolean; durable?: boolean }>(url, { method: 'DELETE' })
+          res = await api<{ deleted?: boolean; durable?: boolean; throttle?: { retryAfterSecs?: number } }>(url, { method: 'DELETE' })
         } catch {
           break
         }

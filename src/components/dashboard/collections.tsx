@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { PageHeader } from './shell'
-import { timeAgo } from './shared'
+import { timeAgo, durableRetryWaitMs } from './shared'
 import { toast } from 'sonner'
 
 export function CollectionsView() {
@@ -38,15 +38,16 @@ export function CollectionsView() {
     try {
       // durable-aware create: durable:false means the Telegram pin hasn't
       // landed (throttle window / chain race) — the entry would VANISH on
-      // the post-create refetch. Retry the idempotent create with short
-      // escalating waits before showing an honest "sync pending" state.
+      // the post-create refetch. Retry the idempotent create with escalating
+      // waits (throttle-hint-aware — see durableRetryWaitMs) before showing an
+      // honest "sync pending" state.
       const retryWaits = [2000, 4000, 6000]
-      let res = await api<{ durable?: boolean }>('/api/dashboard/collections', {
+      let res = await api<{ durable?: boolean; throttle?: { retryAfterSecs?: number } }>('/api/dashboard/collections', {
         method: 'POST',
         body: JSON.stringify({ name: newName.trim() }),
       })
       for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
-        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        await new Promise((r) => setTimeout(r, durableRetryWaitMs(retryWaits[i], res)))
         try {
           res = await api<{ durable?: boolean }>('/api/dashboard/collections', {
             method: 'POST',
@@ -78,10 +79,10 @@ export function CollectionsView() {
     setDeleting(true)
     try {
       const url = `/api/dashboard/collections/${encodeURIComponent(deleteTarget.name)}`
-      let res = await api<{ durable?: boolean }>(url, { method: 'DELETE' })
+      let res = await api<{ durable?: boolean; throttle?: { retryAfterSecs?: number } }>(url, { method: 'DELETE' })
       const retryWaits = [2000, 4000, 6000]
       for (let i = 0; res.durable === false && i < retryWaits.length; i++) {
-        await new Promise((r) => setTimeout(r, retryWaits[i]))
+        await new Promise((r) => setTimeout(r, durableRetryWaitMs(retryWaits[i], res)))
         try {
           res = await api<{ durable?: boolean }>(url, { method: 'DELETE' })
         } catch {

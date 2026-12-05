@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import {
   saveCredential,
   getCredentialView,
@@ -38,14 +38,9 @@ export const runtime = 'nodejs'
  * (e.g. mcpe_4c7b1e9a…1f3a); the raw key is never echoed back.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) {
-    return fail(
-      'Unauthorized. Pass your Onyx Base platform API key (kv_live_*) as a Bearer token — not the MCPEmail key.',
-      401,
-      { code: 'invalid_api_key' },
-    )
-  }
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const z = authorize(user, req, { scope: 'write' })
   if (!z.ok) return authorizeFailResponse(z)
 

@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { getCredentialView, deleteCredential } from '@/lib/email-credentials'
 import { scrubSecrets } from '@/lib/request-id'
 
@@ -15,8 +15,9 @@ export const runtime = 'nodejs'
  * never read or delete another user's credential.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401, { code: 'invalid_api_key' })
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const z = authorize(user, req, { scope: 'read' })
   if (!z.ok) return authorizeFailResponse(z)
 
@@ -32,8 +33,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401, { code: 'invalid_api_key' })
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
   const z = authorize(user, req, { scope: 'delete' })
   if (!z.ok) return authorizeFailResponse(z)
 

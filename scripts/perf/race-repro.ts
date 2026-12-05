@@ -54,7 +54,7 @@ async function main() {
     const bases = [A, B]
     const writes = await Promise.all(
       keys.map((k, i) =>
-        timedFetch(bases[i % 2], "/v1/set", "POST", { key: k, namespace: "default", value: `val_${k}` }),
+        timedFetch(bases[i % bases.length], "/v1/set", "POST", { key: k, namespace: "default", value: `val_${k}` }),
       ),
     )
     const durable = writes.filter((w) => w.ok && w.body.includes('"durable":true')).length

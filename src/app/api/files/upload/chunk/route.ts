@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { partFileName, stagingCaption, chunkExpectedSize, validUploadId } from '@/lib/chunked-upload'
 import { resolveStorageMode, getTelegramConfig } from '@/lib/data-store'
 import { sendDocumentFile } from '@/lib/telegram'
@@ -27,8 +27,9 @@ export const maxDuration = 120
  * ref per index and cleanup (complete/abort) removes every collected ref.
  */
 export async function POST(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const q = req.nextUrl.searchParams
   const uploadId = q.get('uploadId') ?? ''

@@ -165,14 +165,14 @@ async function main() {
   const bases = B ? [A, B] : [A]
   const concKeys = Array.from({ length: 10 }, (_, i) => `${tag}_c${i}`)
   const writes = await Promise.all(
-    concKeys.map((k, i) => req(bases[i % 2], 'POST', '/v1/set', { key: k, collection: col, value: `v${i}` })),
+    concKeys.map((k, i) => req(bases[i % bases.length], 'POST', '/v1/set', { key: k, collection: col, value: `v${i}` })),
   )
   check('CONCURRENT writes all ok', writes.every((w) => w.ok), `${writes.filter((w) => w.ok).length}/10`)
   check('CONCURRENT writes all durable', writes.every((w) => w.json?.durable === true), `${writes.filter((w) => w.json?.durable).length}/10`)
   await new Promise((res) => setTimeout(res, 2000))
-  const gets = await Promise.all(concKeys.map((k, i) => req(bases[i % 2], 'GET', `/v1/get/${k}?collection=${col}`)))
+  const gets = await Promise.all(concKeys.map((k, i) => req(bases[i % bases.length], 'GET', `/v1/get/${k}?collection=${col}`)))
   check('CONCURRENT read-your-writes', gets.every((g) => g.ok), `${gets.filter((g) => g.ok).length}/10`)
-  const dels = await Promise.all(concKeys.map((k, i) => req(bases[i % 2], 'DELETE', `/v1/delete/${k}?collection=${col}`)))
+  const dels = await Promise.all(concKeys.map((k, i) => req(bases[i % bases.length], 'DELETE', `/v1/delete/${k}?collection=${col}`)))
   const delOk = dels.filter((d) => d.ok).length
   check('CONCURRENT deletes all succeed (no spurious 404)', delOk === 10, `${delOk}/10 — ${dels.filter((d) => !d.ok).map((d) => d.status).join(',') || 'clean'}`)
   const gone = await Promise.all(

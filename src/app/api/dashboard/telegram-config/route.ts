@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { authenticate, ok, fail } from '@/lib/auth'
+import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import {
   getTelegramConfig,
   setTelegramConfig,
@@ -32,8 +32,9 @@ function maskChatId(id: string): string {
  * The bot token is NEVER returned — only whether a custom one is set.
  */
 export async function GET(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const config = getTelegramConfig(user.dbUserId)
   return ok({
@@ -70,8 +71,9 @@ export async function GET(req: NextRequest) {
  * - To CLEAR the bot token, send { "botToken": null } or { "clearBotToken": true }.
  */
 export async function PUT(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const body = await req.json().catch(() => ({}))
   const existingConfig = getTelegramConfig(user.dbUserId)
@@ -181,8 +183,9 @@ export async function PUT(req: NextRequest) {
  * Clears the user's custom chat ID AND bot token (revert to server env defaults).
  */
 export async function DELETE(req: NextRequest) {
-  const user = await authenticate(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized.', 401)
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
   const cleared = clearTelegramConfig(user.dbUserId)
   return ok({
