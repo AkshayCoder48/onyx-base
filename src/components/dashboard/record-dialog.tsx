@@ -213,7 +213,7 @@ function RecordForm({
             />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-400">Collection</Label>
+            <Label className="text-xs text-zinc-400">Table</Label>
             <Select value={collection} onValueChange={setCollection} disabled={!!record}>
               <SelectTrigger className="h-9 rounded-md border-zinc-800 bg-[#0c0c0f] font-mono text-[13px] text-zinc-200">
                 <SelectValue />

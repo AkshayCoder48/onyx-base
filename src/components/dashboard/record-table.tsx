@@ -210,7 +210,7 @@ export function RecordTable({
             </th>
             <SortableTh label="Type" col="type" sortKey={sortKey} sortDir={sortDir} onToggleSort={onToggleSort} className="w-24" />
             {showCollection && (
-              <SortableTh label="Collection" col="collection" sortKey={sortKey} sortDir={sortDir} onToggleSort={onToggleSort} className="w-32 hidden lg:table-cell" />
+              <SortableTh label="Table" col="collection" sortKey={sortKey} sortDir={sortDir} onToggleSort={onToggleSort} className="w-32 hidden lg:table-cell" />
             )}
             <SortableTh label="Updated" col="updatedAt" sortKey={sortKey} sortDir={sortDir} onToggleSort={onToggleSort} className="w-24 hidden sm:table-cell" />
             <th className="h-9 w-10 px-3 align-middle text-[11px] font-medium uppercase tracking-wider text-zinc-500" aria-label="Row actions" />

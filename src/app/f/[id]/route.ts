@@ -191,6 +191,31 @@ async function GETImpl(req: NextRequest, id: string) {
     })
   }
 
+  // ─── Bucket policy (V2 object storage) ───────────────────────────────────
+  // A PRIVATE bucket makes every file in it non-public even when the file row
+  // says isPublic — a public bucket never overrides a private file. Signed
+  // tokens remain valid for private-bucket files (presigned access).
+  if (file.bucket) {
+    try {
+      const { listBuckets, effectiveFileIsPublic } = await import('@/lib/buckets')
+      const { findUserByDbId } = await import('@/lib/data-store')
+      const owner = findUserByDbId(file.userId)
+      if (owner) {
+        const ownerUser = { dbUserId: owner.id, userId: owner.userId, apiKeyId: '', apiKeyName: '', isAdmin: false } as import('@/lib/auth').AuthenticatedUser
+        const privateBuckets = new Set((await listBuckets(ownerUser)).filter((b) => b.access === 'private').map((b) => b.name))
+        if (!effectiveFileIsPublic(file, privateBuckets) && !hasSignedAccess) {
+          return new Response('This file is in a private bucket. Use a signed link.', {
+            status: 403,
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        }
+      }
+    } catch {
+      // Bucket metadata unreadable (backend unreachable): fall back to the
+      // file's own isPublic flag rather than failing the download outright.
+    }
+  }
+
   // Resolve the bot token that ACTUALLY HOLDS this file — based on the file's
   // `storageMode`, not the user's current config. A Telegram file_id is
   // bot-specific, so we must call getFile on the same bot that received the

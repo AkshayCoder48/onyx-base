@@ -1,428 +1,474 @@
 import { NextRequest } from 'next/server'
-import { authenticateOrRespond, ok, fail, type AuthenticatedUser } from '@/lib/auth'
+import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import {
-  listRecords,
-  listApiKeys,
-  listLogs,
   listCollections,
-  findUserByDbId,
+  createCollectionName,
+  upsertRecord,
+  flushAccountSync,
+  resolveChatId,
+  resolveBotToken,
+  resolveBotApiBaseUrl,
 } from '@/lib/data-store'
+import { listKeysWithRehydrate, getKey, setKey, deleteKey, logAction } from '@/lib/kv'
+import {
+  SYSTEM_TABLES_COLLECTION,
+  parseSchema,
+  schemaToRecordValue,
+  parseSchemaFromRecordValue,
+  applyFilters,
+  parseSort,
+  sortRows,
+  recordToRow,
+  type TableRow,
+  type TableSchema,
+  type FilterOp,
+} from '@/lib/tables'
+import {
+  GraphQLSchema,
+  GraphQLObjectType,
+  GraphQLScalarType,
+  GraphQLString,
+  GraphQLInt,
+  GraphQLList,
+  GraphQLNonNull,
+  GraphQLBoolean,
+  GraphQLID,
+  graphql,
+  parse,
+  Kind,
+  visit,
+} from 'graphql'
 
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
-/**
- * POST /api/v1/graphql
- * Auth: Bearer kv_live_xxx
- * Body: { query, variables? }
- *
- * A minimal, hand-rolled GraphQL endpoint. Supports a subset of the
- * Supabase-style data graph: queries for `records`, `collections`,
- * `apiKeys`, `logs`, `me`. No mutations, no fragments, no aliases —
- * just `{ records { key value } me { userId name plan } }` style reads.
- *
- * All resolvers are user-scoped via `authenticate()`.
- */
+// ─── Complexity + depth guard rails ──────────────────────────────────────────
 
-interface GqlError {
-  message: string
-  // locations + path intentionally omitted — minimal spec.
-}
+const MAX_QUERY_FIELDS = 200
+const MAX_DEPTH = 6
 
-interface Selection {
-  name: string
-  args: Record<string, unknown>
-  selection?: Selection[]
-}
-
-// ─── Tiny GraphQL query parser ───────────────────────────────────────────────
-
-/**
- * Parse the top-level `{ field { ... } field(args) { ... } }` structure
- * into a list of selections. Doesn't support fragments, aliases, or
- * variables — only the subset the data graph needs.
- */
-function parseDocument(query: string): Selection[] {
-  // Strip comments.
-  const stripped = query.replace(/#[^\n]*/g, '')
-  // Find the first `{` after an optional `query`/`mutation` keyword.
-  const firstBrace = stripped.indexOf('{')
-  if (firstBrace === -1) return []
-  // Parse from inside the outermost braces.
-  const { selections, pos } = parseSelectionSet(stripped, firstBrace + 1)
-  if (pos < stripped.length) {
-    // Trailing characters after the closing brace — ignore them silently
-    // (real GraphQL would error; we're lenient).
+function complexityOf(source: string): { fields: number; depth: number } | { error: string } {
+  let ast: ReturnType<typeof parse>
+  try {
+    ast = parse(source)
+  } catch (err) {
+    return { error: `GraphQL parse error: ${(err as Error).message}` }
   }
-  return selections
+  let fields = 0
+  visit(ast, {
+    Field: { enter() { fields++ } },
+  })
+  let maxDepth = 0
+  function depthOf(selectionSet: unknown): number {
+    const s = selectionSet as { selections?: Array<{ selectionSet?: unknown }> }
+    if (!s || !Array.isArray(s.selections)) return 0
+    let best = 0
+    for (const sel of s.selections) best = Math.max(best, depthOf(sel.selectionSet))
+    return 1 + best
+  }
+  for (const def of ast.definitions as readonly { selectionSet?: unknown }[]) {
+    if (def.selectionSet) maxDepth = Math.max(maxDepth, depthOf(def.selectionSet))
+  }
+  return { fields, depth: maxDepth }
 }
 
-/**
- * Parse a selection set starting just AFTER the opening `{`.
- * Returns the selections and the position of the matching closing `}` + 1.
- */
-function parseSelectionSet(src: string, start: number): {
-  selections: Selection[]
-  pos: number
-} {
-  const selections: Selection[] = []
-  let i = start
-  while (i < src.length) {
-    // Skip whitespace + commas.
-    while (i < src.length && /[\s,]/.test(src[i])) i++
-    if (i >= src.length) break
-    if (src[i] === '}') {
-      return { selections, pos: i + 1 }
-    }
+// ─── JSON scalar (dynamic row documents) ─────────────────────────────────────
 
-    // Read the field name: letters, digits, underscores.
-    let name = ''
-    while (i < src.length && /[A-Za-z0-9_]/.test(src[i])) {
-      name += src[i]
-      i++
+const GraphQLJson = new GraphQLScalarType({
+  name: 'Json',
+  description: 'Arbitrary JSON value (dynamic row documents, filters, patches).',
+  serialize: (v: unknown) => v,
+  parseValue: (v: unknown) => v,
+  parseLiteral: (astNode: { kind: string; value?: unknown; values?: readonly unknown[]; fields?: readonly unknown[] }) => {
+    switch (astNode.kind) {
+      case Kind.STRING: return astNode.value
+      case Kind.INT: return Number(astNode.value)
+      case Kind.FLOAT: return Number(astNode.value)
+      case Kind.BOOLEAN: return Boolean(astNode.value)
+      case Kind.NULL: return null
+      case Kind.LIST: return (astNode.values ?? []).map((v) => GraphQLJson.parseLiteral(v as never))
+      case Kind.OBJECT: {
+        const out: Record<string, unknown> = {}
+        for (const f of astNode.fields ?? []) {
+          const field = f as { name: { value: string }; value: unknown }
+          out[field.name.value] = GraphQLJson.parseLiteral(field.value as never)
+        }
+        return out
+      }
+      default: return undefined
     }
-    if (!name) {
-      // Skip unexpected character (lenient).
-      i++
+  },
+})
+
+// ─── Row shaping helpers ────────────────────────────────────────────────────
+
+function rowDoc(r: TableRow): Record<string, unknown> {
+  const { id, createdAt, updatedAt, ...fields } = r
+  return { ...fields }
+}
+
+/** Reused row loaders (live data → rows in REST row shape). */
+async function loadRows(user: AuthenticatedUser, table: string): Promise<TableRow[]> {
+  const records = await listKeysWithRehydrate(user, table)
+  return records.map(recordToRow)
+}
+
+// ─── Build the auto-generated schema from the LIVE tables ──────────────────
+
+async function buildSchemaFor(user: AuthenticatedUser, req: NextRequest): Promise<GraphQLSchema> {
+  const collections = listCollections(user.dbUserId).filter((c) => c.name !== SYSTEM_TABLES_COLLECTION)
+  const schemaRecords = await listKeysWithRehydrate(user, SYSTEM_TABLES_COLLECTION).catch(() => [])
+  const schemas = new Map<string, TableSchema | null>()
+  for (const r of schemaRecords) {
+    schemas.set(r.key, parseSchemaFromRecordValue(r.value))
+  }
+
+  const rowArgs = {
+    filter: { type: new GraphQLList(GraphQLJson), description: 'Filters: [{field, op, value}] — ops: eq, neq, gt, gte, lt, lte, like, in, exists.' },
+    sort: { type: GraphQLString, description: 'sort=field:asc|desc' },
+    limit: { type: GraphQLInt },
+    offset: { type: GraphQLInt },
+  }
+
+  async function pageOf(args: Record<string, unknown>, table: string): Promise<{
+    rows: TableRow[]; total: number; matching: number; limit: number; offset: number; hasMore: boolean
+  }> {
+    const filters = Array.isArray(args.filter)
+      ? (args.filter as Array<{ field: string; op: FilterOp; value: string }>)
+      : []
+    const limit = Math.max(1, Math.min(1000, (args.limit as number) ?? 50))
+    const offset = Math.max(0, (args.offset as number) ?? 0)
+    let rows = await loadRows(user, table)
+    const total = rows.length
+    rows = applyFilters(rows, filters)
+    const matching = rows.length
+    rows = sortRows(rows, parseSort(new URLSearchParams(args.sort ? `sort=${String(args.sort)}` : '')))
+    const page = rows.slice(offset, offset + limit)
+    return { rows: page, total, matching, limit, offset, hasMore: offset + page.length < matching }
+  }
+
+  const tableMetaType = new GraphQLObjectType({
+    name: 'TableMeta',
+    fields: {
+      name: { type: new GraphQLNonNull(GraphQLString) },
+      rows: { type: new GraphQLNonNull(GraphQLInt) },
+      createdAt: { type: GraphQLString },
+      hasSchema: { type: new GraphQLNonNull(GraphQLBoolean) },
+    },
+  })
+
+  const columnDefType = new GraphQLObjectType({
+    name: 'ColumnDef',
+    fields: {
+      name: { type: new GraphQLNonNull(GraphQLString) },
+      type: { type: new GraphQLNonNull(GraphQLString) },
+      primary: { type: GraphQLBoolean },
+      unique: { type: GraphQLBoolean },
+      nullable: { type: GraphQLBoolean },
+      default: { type: GraphQLJson },
+    },
+  })
+
+  const tableSchemaType = new GraphQLObjectType({
+    name: 'TableSchema',
+    fields: {
+      name: { type: new GraphQLNonNull(GraphQLString) },
+      columns: { type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(columnDefType))) },
+      createdAt: { type: GraphQLString },
+      updatedAt: { type: GraphQLString },
+    },
+  })
+
+  const tableDetailType = new GraphQLObjectType({
+    name: 'TableDetail',
+    fields: {
+      name: { type: new GraphQLNonNull(GraphQLString) },
+      rows: { type: new GraphQLNonNull(GraphQLInt) },
+      createdAt: { type: GraphQLString },
+      schema: { type: tableSchemaType },
+    },
+  })
+
+  const rowPageType = new GraphQLObjectType({
+    name: 'RowPage',
+    description: 'A page of rows (rows as JSON documents) + pagination meta.',
+    fields: {
+      rows: { type: new GraphQLNonNull(new GraphQLList(GraphQLJson)), resolve: (p: { rows: TableRow[] }) => p.rows.map((r) => ({ id: r.id, ...rowDoc(r), createdAt: r.createdAt, updatedAt: r.updatedAt })) },
+      total: { type: new GraphQLNonNull(GraphQLInt) },
+      matching: { type: new GraphQLNonNull(GraphQLInt) },
+      limit: { type: new GraphQLNonNull(GraphQLInt) },
+      offset: { type: new GraphQLNonNull(GraphQLInt) },
+      hasMore: { type: new GraphQLNonNull(GraphQLBoolean) },
+    },
+  })
+
+  const mutationResultType = new GraphQLObjectType({
+    name: 'MutationResult',
+    fields: {
+      ok: { type: new GraphQLNonNull(GraphQLBoolean) },
+      id: { type: GraphQLID },
+      error: { type: GraphQLString },
+      durable: { type: GraphQLBoolean },
+    },
+  })
+
+  // Per-table typed row types + root query fields (auto-generated names).
+  const queryFields: Record<string, import('graphql').GraphQLFieldConfig<any, any, any>> = {
+    tables: {
+      type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(tableMetaType))),
+      resolve: () =>
+        collections.map((c) => ({
+          name: c.name,
+          rows: c.records,
+          createdAt: c.createdAt,
+          hasSchema: (schemas.get(c.name)?.columns.length ?? 0) > 0,
+        })),
+    },
+    table: {
+      type: tableDetailType,
+      args: { name: { type: new GraphQLNonNull(GraphQLString) } },
+      resolve: (_s: unknown, args: Record<string, unknown>) => {
+        const c = collections.find((x) => x.name === (args.name as string))
+        if (!c) return null
+        const schema = schemas.get(c.name) ?? null
+        return { name: c.name, rows: c.records, createdAt: c.createdAt, schema: schema && schema.columns.length > 0 ? schema : null }
+      },
+    },
+    rows: {
+      type: new GraphQLNonNull(rowPageType),
+      args: { table: { type: new GraphQLNonNull(GraphQLString) }, ...rowArgs },
+      resolve: (_s: unknown, args: Record<string, unknown>) => pageOf(args, args.table as string),
+    },
+    row: {
+      type: GraphQLJson,
+      args: { table: { type: new GraphQLNonNull(GraphQLString) }, id: { type: new GraphQLNonNull(GraphQLID) } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const rec = await getKey(user, args.id as string, args.table as string)
+        if (!rec) return null
+        const r = recordToRow(rec)
+        return { id: r.id, ...rowDoc(r), createdAt: r.createdAt, updatedAt: r.updatedAt }
+      },
+    },
+  }
+
+  for (const c of collections) {
+    const schema = schemas.get(c.name) ?? null
+    const safeName = c.name.replace(/[^A-Za-z0-9_]/g, '_').replace(/^([0-9])/, '_$1')
+    if (!schema || schema.columns.length === 0) {
+      // Schema-less table: rows as JSON documents.
+      queryFields[safeName] = {
+        type: new GraphQLNonNull(new GraphQLList(GraphQLJson)),
+        args: { ...rowArgs },
+        resolve: async (_s: unknown, args: Record<string, unknown>) => {
+          const p = await pageOf(args, c.name)
+          return p.rows.map((r) => ({ id: r.id, ...rowDoc(r), createdAt: r.createdAt, updatedAt: r.updatedAt }))
+        },
+      }
       continue
     }
+    // Typed row type from the declared columns (JSONB columns → Json scalar).
+    const fields: Record<string, import('graphql').GraphQLFieldConfig<any, any, any>> = {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      createdAt: { type: GraphQLString },
+      updatedAt: { type: GraphQLString },
+    }
+    for (const col of schema.columns) {
+      let t: import('graphql').GraphQLOutputType = GraphQLString
+      if (col.type === 'number') t = GraphQLInt
+      else if (col.type === 'boolean') t = GraphQLBoolean
+      else if (col.type === 'json') t = GraphQLJson
+      fields[col.name] = { type: t }
+    }
+    const typedRow = new GraphQLObjectType({
+      name: `Row_${safeName}`,
+      description: `Row of table "${c.name}".`,
+      fields: () => fields,
+    })
+    queryFields[safeName] = {
+      type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(typedRow))),
+      args: { ...rowArgs },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const p = await pageOf(args, c.name)
+        return p.rows.map((r) => ({ id: r.id, ...rowDoc(r), createdAt: r.createdAt, updatedAt: r.updatedAt }))
+      },
+    }
+  }
 
-    // Optional argument list: (key: value, key2: "str", ...)
-    const args: Record<string, unknown> = {}
-    while (i < src.length && /[\s]/.test(src[i])) i++
-    if (src[i] === '(') {
-      i++
-      let depth = 1
-      let argBuf = ''
-      while (i < src.length && depth > 0) {
-        const ch = src[i]
-        if (ch === '(') depth++
-        else if (ch === ')') {
-          depth--
-          if (depth === 0) break
+  // ── Mutations (write ops run authorize() with the right scope) ──
+  const mutationFields: Record<string, import('graphql').GraphQLFieldConfig<any, any, any>> = {
+    insertRow: {
+      type: new GraphQLNonNull(mutationResultType),
+      args: { table: { type: new GraphQLNonNull(GraphQLString) }, data: { type: new GraphQLNonNull(GraphQLJson) } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const table = args.table as string
+        const z = authorize(user, req, { scope: 'write', table })
+        if (!z.ok) return { ok: false, error: z.message }
+        const data = (args.data && typeof args.data === 'object' && !Array.isArray(args.data)
+          ? args.data
+          : { value: args.data }) as Record<string, unknown>
+        const id = typeof data.id === 'string' || typeof data.id === 'number' ? String(data.id) : undefined
+        const fields = { ...data }
+        delete fields.id
+        const key = id ?? `row_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+        const res = await setKey(user, { collection: table, key, json: fields, source: 'api' })
+        return { ok: true, id: key, durable: res.durable }
+      },
+    },
+    updateRow: {
+      type: new GraphQLNonNull(mutationResultType),
+      args: { table: { type: new GraphQLNonNull(GraphQLString) }, id: { type: new GraphQLNonNull(GraphQLID) }, patch: { type: new GraphQLNonNull(GraphQLJson) } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const table = args.table as string
+        const z = authorize(user, req, { scope: 'write', table })
+        if (!z.ok) return { ok: false, error: z.message }
+        const current = await getKey(user, args.id as string, table)
+        if (!current) return { ok: false, error: `Row "${String(args.id)}" does not exist.` }
+        const currentFields = (typeof current.value === 'object' && current.value !== null && !Array.isArray(current.value)
+          ? current.value
+          : { value: current.value }) as Record<string, unknown>
+        const merged = { ...currentFields, ...(args.patch as Record<string, unknown>) }
+        const res = await setKey(user, { collection: table, key: args.id as string, json: merged, source: 'api' })
+        return { ok: true, id: args.id as string, durable: res.durable }
+      },
+    },
+    deleteRow: {
+      type: new GraphQLNonNull(mutationResultType),
+      args: { table: { type: new GraphQLNonNull(GraphQLString) }, id: { type: new GraphQLNonNull(GraphQLID) } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const table = args.table as string
+        const z = authorize(user, req, { scope: 'delete', table })
+        if (!z.ok) return { ok: false, error: z.message }
+        const res = await deleteKey(user, args.id as string, table, 'api')
+        if (!res.removed) return { ok: false, error: `Row "${String(args.id)}" does not exist.` }
+        return { ok: true, id: args.id as string, durable: res.durable }
+      },
+    },
+    createTable: {
+      type: new GraphQLNonNull(mutationResultType),
+      args: { name: { type: new GraphQLNonNull(GraphQLString) }, schema: { type: GraphQLJson } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const z = authorize(user, req, { scope: 'write' })
+        if (!z.ok) return { ok: false, error: z.message }
+        const check = parseSchema(String(args.name), args.schema)
+        if (!check.ok) return { ok: false, error: check.error }
+        const created = createCollectionName(user.dbUserId, check.schema.name)
+        if (!created.ok) return { ok: false, error: created.error }
+        if (check.schema.columns.length > 0) {
+          const chatId = resolveChatId(user.dbUserId)
+          const botToken = resolveBotToken(user.dbUserId)
+          const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+          upsertRecord(user.dbUserId, user.userId, {
+            collection: SYSTEM_TABLES_COLLECTION,
+            key: check.schema.name,
+            value: schemaToRecordValue(check.schema),
+            valueType: 'json',
+            chatId,
+            botToken,
+            botApiBaseUrl,
+          })
         }
-        argBuf += ch
-        i++
-      }
-      i++ // consume ')'
-      // Parse `key: value` pairs separated by commas.
-      for (const pair of argBuf.split(',')) {
-        const m = pair.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/)
-        if (!m) continue
-        const [, k, rawV] = m
-        args[k] = parseValue(rawV)
-      }
-    }
-
-    // Optional sub-selection: { ... }
-    let selection: Selection[] | undefined
-    while (i < src.length && /[\s]/.test(src[i])) i++
-    if (src[i] === '{') {
-      const sub = parseSelectionSet(src, i + 1)
-      selection = sub.selections
-      i = sub.pos
-    }
-
-    selections.push({ name, args, selection })
-  }
-  return { selections, pos: i }
-}
-
-function parseValue(raw: string): unknown {
-  const v = raw.trim()
-  if (v === 'true') return true
-  if (v === 'false') return false
-  if (v === 'null') return null
-  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v)
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    return v.slice(1, -1)
-  }
-  // Variable reference like `$limit` — return the raw name; the caller
-  // resolves it against `variables` at execution time.
-  if (v.startsWith('$')) return { __var: v.slice(1) }
-  return v
-}
-
-function resolveArg(v: unknown, variables: Record<string, unknown>): unknown {
-  if (v && typeof v === 'object' && '__var' in v) {
-    return variables[(v as { __var: string }).__var]
-  }
-  return v
-}
-
-// ─── Resolvers ───────────────────────────────────────────────────────────────
-
-function resolveRecords(
-  user: AuthenticatedUser,
-  sel: Selection[],
-  args: Record<string, unknown>,
-): unknown[] {
-  const collection =
-    typeof args.collection === 'string' ? (args.collection as string) : undefined
-  const limit =
-    typeof args.limit === 'number' ? (args.limit as number) : undefined
-  let rows = listRecords(user.dbUserId, collection)
-  if (limit !== undefined && limit >= 0) rows = rows.slice(0, limit)
-  return rows.map((r) => projectRecord(r, sel))
-}
-
-function projectRecord(
-  r: {
-    key: string
-    value: string
-    valueType: string
-    collection: string
-    createdAt: string
-    updatedAt: string
-  },
-  sel: Selection[] | undefined,
-): Record<string, unknown> {
-  if (!sel || sel.length === 0) {
-    // No sub-selection — return the full record.
-    let parsed: unknown = r.value
-    try {
-      parsed = JSON.parse(r.value)
-    } catch {
-      /* keep raw */
-    }
-    return {
-      key: r.key,
-      value: parsed,
-      valueType: r.valueType,
-      collection: r.collection,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-    }
-  }
-  const out: Record<string, unknown> = {}
-  for (const f of sel) {
-    switch (f.name) {
-      case 'key':
-        out.key = r.key
-        break
-      case 'value': {
-        let parsed: unknown = r.value
-        try {
-          parsed = JSON.parse(r.value)
-        } catch {
-          /* keep raw */
+        const durable = await flushAccountSync(user.userId).catch(() => false)
+        await logAction(user, 'collection.create', undefined, `table=${check.schema.name} (graphql)`, 'api')
+        return { ok: true, id: check.schema.name, durable }
+      },
+    },
+    dropTable: {
+      type: new GraphQLNonNull(mutationResultType),
+      args: { name: { type: new GraphQLNonNull(GraphQLString) } },
+      resolve: async (_s: unknown, args: Record<string, unknown>) => {
+        const z = authorize(user, req, { scope: 'delete' })
+        if (!z.ok) return { ok: false, error: z.message }
+        const { deleteCollection, deleteRecord, findRecord } = await import('@/lib/data-store')
+        const chatId = resolveChatId(user.dbUserId)
+        const botToken = resolveBotToken(user.dbUserId)
+        const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+        if (findRecord(user.dbUserId, SYSTEM_TABLES_COLLECTION, String(args.name))) {
+          deleteRecord(user.dbUserId, SYSTEM_TABLES_COLLECTION, String(args.name), chatId, botToken, botApiBaseUrl)
         }
-        out.value = parsed
-        break
-      }
-      case 'valueType':
-        out.valueType = r.valueType
-        break
-      case 'collection':
-        out.collection = r.collection
-        break
-      case 'createdAt':
-        out.createdAt = r.createdAt
-        break
-      case 'updatedAt':
-        out.updatedAt = r.updatedAt
-        break
-      default:
-        out[f.name] = null
-    }
+        const removed = deleteCollection(user.dbUserId, String(args.name), chatId, botToken, botApiBaseUrl)
+        if (removed === null) return { ok: false, error: `Table "${String(args.name)}" does not exist.` }
+        const durable = await flushAccountSync(user.userId).catch(() => false)
+        await logAction(user, 'collection.delete', undefined, `table=${String(args.name)} rows=${removed} (graphql)`, 'api')
+        return { ok: true, id: args.name as string, durable }
+      },
+    },
   }
-  return out
-}
 
-function resolveCollections(
-  user: AuthenticatedUser,
-  sel: Selection[],
-): unknown[] {
-  return listCollections(user.dbUserId).map((c) => {
-    if (!sel || sel.length === 0) return c
-    const out: Record<string, unknown> = {}
-    for (const f of sel) {
-      switch (f.name) {
-        case 'name':
-          out.name = c.name
-          break
-        case 'records':
-          out.records = c.records
-          break
-        case 'createdAt':
-          out.createdAt = c.createdAt
-          break
-        default:
-          out[f.name] = null
-      }
-    }
-    return out
+  return new GraphQLSchema({
+    query: new GraphQLObjectType({ name: 'Query', fields: () => queryFields }),
+    mutation: new GraphQLObjectType({ name: 'Mutation', fields: () => mutationFields }),
   })
 }
 
-function resolveApiKeys(
-  user: AuthenticatedUser,
-  sel: Selection[],
-): unknown[] {
-  return listApiKeys(user.dbUserId).map((k) => {
-    if (!sel || sel.length === 0) return { ...k, key: maskKey(k.key) }
-    const out: Record<string, unknown> = {}
-    for (const f of sel) {
-      switch (f.name) {
-        case 'id':
-          out.id = k.id
-          break
-        case 'name':
-          out.name = k.name
-          break
-        case 'key':
-          out.key = maskKey(k.key)
-          break
-        case 'revoked':
-          out.revoked = k.revoked
-          break
-        case 'lastUsedAt':
-          out.lastUsedAt = k.lastUsedAt
-          break
-        case 'createdAt':
-          out.createdAt = k.createdAt
-          break
-        default:
-          out[f.name] = null
-      }
-    }
-    return out
-  })
-}
-
-function maskKey(key: string): string {
-  if (key.length <= 16) return key
-  return key.slice(0, 12) + '…' + key.slice(-4)
-}
-
-function resolveLogs(
-  user: AuthenticatedUser,
-  sel: Selection[],
-  args: Record<string, unknown>,
-): unknown[] {
-  const limit = typeof args.limit === 'number' ? (args.limit as number) : 100
-  const action =
-    typeof args.action === 'string' ? (args.action as string) : undefined
-  return listLogs(user.dbUserId, { limit, action }).map((l) => {
-    if (!sel || sel.length === 0) return l
-    const out: Record<string, unknown> = {}
-    for (const f of sel) {
-      switch (f.name) {
-        case 'id':
-          out.id = l.id
-          break
-        case 'action':
-          out.action = l.action
-          break
-        case 'key':
-          out.key = l.key
-          break
-        case 'detail':
-          out.detail = l.detail
-          break
-        case 'source':
-          out.source = l.source
-          break
-        case 'ip':
-          out.ip = l.ip
-          break
-        case 'createdAt':
-          out.createdAt = l.createdAt
-          break
-        default:
-          out[f.name] = null
-      }
-    }
-    return out
-  })
-}
-
-function resolveMe(
-  user: AuthenticatedUser,
-  sel: Selection[],
-): Record<string, unknown> {
-  const u = findUserByDbId(user.dbUserId)
-  const base: Record<string, unknown> = {
-    userId: user.userId,
-    name: u?.name ?? null,
-    email: u?.email ?? null,
-    plan: u?.plan ?? 'free',
-    isAdmin: user.isAdmin,
-    createdAt: u?.createdAt ?? null,
-  }
-  if (!sel || sel.length === 0) return base
-  const out: Record<string, unknown> = {}
-  for (const f of sel) {
-    out[f.name] = base[f.name] ?? null
-  }
-  return out
-}
-
-// ─── Handler ─────────────────────────────────────────────────────────────────
-
+/**
+ * POST /api/v1/graphql — the auto-generated GraphQL API.
+ * Body: { "query": "…", "variables"?: {...}, "operationName"?: "…" }
+ * Auth: Bearer kv_live_xxx (same authorize() policy as REST).
+ *
+ * The schema is generated from the account's LIVE tables on every request:
+ * create/drop a table or declare a schema and the very next request reflects
+ * it — no stale schema responses, no manual registration. Depth + field-count
+ * limits guard against expensive queries.
+ */
 export async function POST(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
 
-  const body = await req.json().catch(() => null)
-  if (!body || typeof body.query !== 'string') {
-    return fail('`query` (string) is required.', 400)
-  }
-  const variables: Record<string, unknown> =
-    body.variables && typeof body.variables === 'object'
-      ? (body.variables as Record<string, unknown>)
-      : {}
+  const z = authorize(user, req, { scope: 'read' })
+  if (!z.ok) return authorizeFailResponse(z)
 
-  let selections: Selection[]
+  let body: { query?: string; variables?: Record<string, unknown>; operationName?: string }
   try {
-    selections = parseDocument(body.query)
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    body = (await req.json()) as typeof body
+  } catch {
+    return fail('Expected a JSON body: { query, variables?, operationName? }.', 400)
+  }
+  if (!body.query || typeof body.query !== 'string') {
+    return fail('A GraphQL "query" string is required.', 400)
+  }
+
+  const c = complexityOf(body.query)
+  if ('error' in c) return fail(c.error, 400)
+  if (c.fields > MAX_QUERY_FIELDS) {
+    return fail(`Query selects ${c.fields} fields — the limit is ${MAX_QUERY_FIELDS}. Split the query.`, 400, { code: 'complexity_limited' })
+  }
+  if (c.depth > MAX_DEPTH) {
+    return fail(`Query depth ${c.depth} exceeds the limit of ${MAX_DEPTH}.`, 400, { code: 'depth_limited' })
+  }
+
+  const schema = await buildSchemaFor(user, req)
+  const result = await graphql({
+    schema,
+    source: body.query,
+    variableValues: body.variables,
+    operationName: body.operationName,
+  })
+  if (result.errors && result.errors.length > 0) {
     return Response.json(
-      { data: null, errors: [{ message: `Parse error: ${message}` }] },
+      { ok: false, errors: result.errors.map((e) => e.message) },
       { status: 200 },
     )
   }
+  return Response.json({ ok: true, data: result.data })
+}
 
-  const data: Record<string, unknown> = {}
-  const errors: GqlError[] = []
+/** GET /api/v1/graphql — small introspection summary (which query fields exist). */
+export async function GET(req: NextRequest) {
+  const auth = await authenticateOrRespond(req.headers.get('authorization'))
+  if ('errorResponse' in auth) return auth.errorResponse
+  const user = auth.user
 
-  for (const sel of selections) {
-    try {
-      // Resolve variables in args.
-      const args: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(sel.args)) {
-        args[k] = resolveArg(v, variables)
-      }
-      switch (sel.name) {
-        case 'records':
-          data.records = resolveRecords(user, sel.selection ?? [], args)
-          break
-        case 'collections':
-          data.collections = resolveCollections(user, sel.selection ?? [])
-          break
-        case 'apiKeys':
-          data.apiKeys = resolveApiKeys(user, sel.selection ?? [])
-          break
-        case 'logs':
-          data.logs = resolveLogs(user, sel.selection ?? [], args)
-          break
-        case 'me':
-          data.me = resolveMe(user, sel.selection ?? [])
-          break
-        default:
-          errors.push({
-            message: `Cannot query field "${sel.name}" on type "Query".`,
-          })
-          data[sel.name] = null
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      errors.push({ message: `Resolver error on "${sel.name}": ${message}` })
-      data[sel.name] = null
-    }
-  }
+  const z = authorize(user, req, { scope: 'read' })
+  if (!z.ok) return authorizeFailResponse(z)
 
-  // Always 200 — GraphQL conventions put errors in the body, not the status.
-  return ok({ data, errors: errors.length > 0 ? errors : undefined }, { status: 200 })
+  const schema = await buildSchemaFor(user, req)
+  const qType = schema.getQueryType()
+  const mType = schema.getMutationType()
+  return ok({
+    queries: qType ? Object.keys(qType.getFields()) : [],
+    mutations: mType ? Object.keys(mType.getFields()) : [],
+    limits: { maxDepth: MAX_DEPTH, maxQueryFields: MAX_QUERY_FIELDS },
+    note: 'POST { query, variables? } — the schema is generated from your live tables on every request.',
+  })
 }

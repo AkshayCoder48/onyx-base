@@ -257,7 +257,7 @@ function GeneralTab() {
           <Field label="Engine" value={<span className="font-mono text-[12px] text-zinc-300">Telegram (LSM v7)</span>} />
           <Field label="Bot API backend" value={<span className="font-mono text-[12px] text-zinc-300">{statusData?.botApiBackend ?? '—'}</span>} />
           <Field label="Records" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats?.records ?? '—'}</span>} />
-          <Field label="Collections" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats?.collections ?? '—'}</span>} />
+          <Field label="Tables" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats?.collections ?? '—'}</span>} />
           <Field label="Indexed size" value={<span className="font-mono text-[12px] tabular text-zinc-300">{stats ? formatBytes(stats.storageBytes) : '—'}</span>} />
           <Field label="Upload limit" value={<span className="font-mono text-[12px] tabular text-zinc-300">{statusData ? formatBytes(statusData.maxFileUploadBytes) : '—'}</span>} />
         </div>

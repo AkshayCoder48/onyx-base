@@ -85,6 +85,7 @@ export async function POST(req: NextRequest) {
 
   const label = (form.get('label') as string | null)?.trim() || null
   const publicFlag = form.get('public')
+  const bucket = (form.get('bucket') as string | null)?.trim()?.toLowerCase() || null
   const isPublic = publicFlag === null ? true : publicFlag !== 'false'
 
   const fileName = file.name || 'untitled'
@@ -92,13 +93,24 @@ export async function POST(req: NextRequest) {
 
   let result: Awaited<ReturnType<typeof uploadFile>>
   try {
+    // Bucket routing: a named bucket must exist; a PRIVATE bucket forces
+    // the file private regardless of the isPublic flag (a public bucket never
+    // makes an explicitly-private file public).
+    let bucketAccess: 'public' | 'private' | null = null
+    if (bucket) {
+      const { getBucket } = await import('@/lib/buckets')
+      const b = await getBucket(user, bucket)
+      if (!b) return fail(`Bucket "${bucket}" does not exist — create it first.`, 404)
+      bucketAccess = b.access
+    }
     result = await uploadFile(user.dbUserId, {
       file: file as unknown as Blob,
       fileName,
       mimeType,
       size: file.size,
       label,
-      isPublic,
+      isPublic: bucketAccess === 'private' ? false : isPublic,
+      bucket,
     })
   } catch (err) {
     console.error('[v1/files] upload failed:', err)
@@ -115,14 +127,21 @@ export async function POST(req: NextRequest) {
     return fail(msg, status)
   }
 
-  // Durable upload: the manifest pin lands before success is reported.
-  const durable = await awaitDurabilityGate(user.userId, 'file.upload').catch(() => false)
+  // Durable upload (fast-file semantics — same contract as /api/files): the
+  // bytes are permanent the moment sendDocument returned; the metadata pin
+  // gets a SHORT-bounded wait so a Telegram flood window can't stall a 90KB
+  // upload for 30s. Honest `metadataPending` when the pin is still flushing.
+  const durable = await awaitDurabilityGate(user.userId, 'file.upload', { budgetMs: 4000 }).catch(() => false)
 
   await logAction(user, 'file.upload', undefined, `${fileName} (${file.size} bytes)`, 'api')
 
   return ok({
     file: fileView(result.record, getPublicOrigin(req)),
     durable,
+    /** Bytes are permanently stored on Telegram (sendDocument succeeded). */
+    fileDurable: true,
+    /** Core-doc pin still flushing in the background (true = not yet confirmed). */
+    metadataPending: !durable,
     maxFileSize: MAX_FILE_SIZE,
     maxFileUploadBytes: effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
   })

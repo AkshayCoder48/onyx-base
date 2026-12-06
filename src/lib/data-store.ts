@@ -333,6 +333,8 @@ export interface FileRecord {
    * the user later removes or changes their custom server config.
    */
   botApiBaseUrl: string | null
+  /** Storage bucket the file was uploaded to (null = no bucket / default). */
+  bucket?: string | null
   /** Optional human label. */
   label: string | null
   /** Whether the permanent link works without authentication. Default true. */
@@ -584,6 +586,7 @@ function ensureShape(loaded: Partial<StoreShape>): StoreShape {
       storageMode: (f.storageMode ?? 'server') as 'server' | 'custom',
       linkRevokedAt: f.linkRevokedAt ?? null,
       botApiBaseUrl: f.botApiBaseUrl ?? null,
+      bucket: f.bucket ?? null,
     })),
     collectionNames: loaded.collectionNames ?? [],
     adminKeys: loaded.adminKeys ?? [],
@@ -623,6 +626,7 @@ function backfillInPlace(existing: StoreShape): StoreShape {
     if (f.storageMode === undefined) f.storageMode = 'server'
     if (f.linkRevokedAt === undefined) f.linkRevokedAt = null
     if (f.botApiBaseUrl === undefined) f.botApiBaseUrl = null
+    if (f.bucket === undefined) f.bucket = null
   }
   if (!Array.isArray(existing.collectionNames)) existing.collectionNames = []
   if (!Array.isArray(existing.adminKeys)) existing.adminKeys = []
@@ -2006,10 +2010,21 @@ registerV8StoreAdapter({
     return makeV8DocIo(userId)
   },
   async collectMigrationRecords(userId) {
-    // Migration source: the legacy V7 engine's FULL scan (transient — every
-    // segment downloads + parses + releases) ∪ store.records leftovers.
+    // Migration source: the union of EVERY local source — the V8 engine's OWN
+    // live content FIRST (a re-run migration must never clobber newer
+    // in-memory writes with older sources — the shrink bug), the legacy V7
+    // engine's FULL scan (transient), and store.records leftovers.
     const db = dbUserIdForAccount(userId)
     if (!db) return []
+    const map = new Map<string, RecordEntry>()
+    const v8 = v8Engines.get(db)?.engine ?? null
+    if (v8) {
+      try {
+        for (const r of v8.scanSync()) map.set(`${r.collection}|${r.key}`, r)
+      } catch {
+        /* best-effort union */
+      }
+    }
     const v7 = v7Engines.get(db)?.engine ?? null
     let records: RecordEntry[] = []
     try {
@@ -2017,7 +2032,7 @@ registerV8StoreAdapter({
     } catch {
       records = []
     }
-    const map = new Map(records.map((r) => [`${r.collection}|${r.key}`, r]))
+    for (const r of records) map.set(`${r.collection}|${r.key}`, r)
     for (const r of store.records) {
       if (r.userId !== db) continue
       map.set(`${r.collection}|${r.key}`, r)
@@ -2930,12 +2945,82 @@ function syncWithDeadline(userId: string): Promise<AccountIndexEntry | null> {
 // await the ACTIVE round; the runner's trailing loop absorbs writes that
 // arrive mid-round (bounded rounds). N concurrent SETs → 1-2 sync rounds
 // TOTAL — the Telegram call cost of a burst collapses from O(N) to O(1).
+//
+// V2 COALESCING EXTENSION (sequential awaited writes): a writer arriving
+// just after a round COMPLETED (< SYNC_DEFER_WINDOW_MS ago) used to start a
+// brand-new full round — so 100 back-to-back awaited SETs cost 100 rounds
+// (100 × changed-shard rewrites + pins — the dominant per-op latency at any
+// burst pace). Now such a writer arms/rides the DEBOUNCED round: the 1s
+// scheduler timer sweeps every write in the window into ONE pin, and the
+// writer awaits that round's confirmation. Burst cost drops from O(N) rounds
+// to O(N / 1s-window) rounds while each response still confirms a round
+// that provably includes its own write (the pending-flag check).
 
 /** Active sync round per account (the single-flight runner promise). */
 const syncActive = new Map<string, Promise<boolean>>()
 /** Accounts with writes waiting to be included in the current/next round. */
 const syncPending = new Set<string>()
 const SYNC_MAX_TRAILING_ROUNDS = 6
+/** A round that ended within this window makes new flush requests DEFER to
+ * the debounced scheduler instead of starting an immediate fresh round. */
+const SYNC_DEFER_WINDOW_MS = 500
+/** Rounds cheaper than this are NOT worth deferring past (adaptive: fast
+ * networks/local Bot API keep immediate rounds; slow cloud rounds defer). */
+const SYNC_DEFER_MIN_ROUND_MS = 400
+
+/** Duration of the last completed round per account (end − start). */
+const lastSyncDurationMs = new Map<string, number>()
+
+/** Resolvers awaiting the NEXT sync round (notified by the runner's finally). */
+const syncWaiters = new Map<string, Set<(ok: boolean) => void>>()
+
+function notifySyncWaiters(userId: string, ok: boolean): void {
+  const ws = syncWaiters.get(userId)
+  if (!ws || ws.size === 0) return
+  syncWaiters.delete(userId)
+  for (const w of ws) {
+    try {
+      w(ok)
+    } catch {
+      /* a waiter's resolve must never break the runner */
+    }
+  }
+}
+
+/** Await a sync round that STARTS after registration (bounded by maxWaitMs). */
+function awaitNextSyncRound(userId: string, maxWaitMs: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let done = false
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      const ws = syncWaiters.get(userId)
+      ws?.delete(finish)
+      if (ws && ws.size === 0) syncWaiters.delete(userId)
+      resolve(ok)
+    }
+    let ws = syncWaiters.get(userId)
+    if (!ws) {
+      ws = new Set()
+      syncWaiters.set(userId, ws)
+    }
+    ws.add(finish)
+    const timer = setTimeout(() => finish(false), maxWaitMs)
+  })
+}
+
+/** (Re)arm the 1s debounced round for an account without disturbing an
+ * existing timer. Guarantees a round will start so awaitNextSyncRound can't
+ * starve. */
+function armDebouncedSync(userId: string): void {
+  if (accountSyncTimers.has(userId)) return
+  const timer = setTimeout(() => {
+    accountSyncTimers.delete(userId)
+    void runAccountSyncNow(userId)
+  }, 1000)
+  accountSyncTimers.set(userId, timer)
+}
 
 function syncRoundRunner(userId: string): Promise<boolean> {
   let p!: Promise<boolean>
@@ -2983,7 +3068,11 @@ function syncRoundRunner(userId: string): Promise<boolean> {
       }
     } finally {
       lastSyncEndAt.set(userId, Date.now())
+      lastSyncDurationMs.set(userId, Math.max(0, Date.now() - (lastSyncStartAt.get(userId) ?? Date.now())))
       if (syncActive.get(userId) === p) syncActive.delete(userId)
+      // Wake any writers awaiting the NEXT round (deferred-coalescing path):
+      // this round completed, so a registered waiter's confirmation is done.
+      notifySyncWaiters(userId, ok)
     }
     return ok
   })()
@@ -3000,7 +3089,30 @@ function syncRoundRunner(userId: string): Promise<boolean> {
 async function awaitSyncIncludingMine(userId: string): Promise<boolean> {
   for (let round = 0; round < 4; round++) {
     const active = syncActive.get(userId)
-    if (!active) return syncRoundRunner(userId)
+    if (!active) {
+      // V2 coalescing: a round completed moments ago and our write is still
+      // pending → ride the debounced round instead of forcing a fresh one —
+      // but ONLY when rounds are expensive (adaptive: a 30ms local Bot API
+      // round is cheaper than a 1s defer; a 2s cloud round is not). When we
+      // do defer, the debounce timer (armed by the write itself, or re-armed
+      // below) starts a round within 1s that sweeps EVERY write in the window
+      // into one upload+pin cycle. We still confirm OUR write: if the round
+      // somehow didn't sweep it, loop and start our own round (honest).
+      const lastEnd = lastSyncEndAt.get(userId) ?? 0
+      const lastRoundCost = lastSyncDurationMs.get(userId) ?? 0
+      const recentlyEnded = Date.now() - lastEnd < SYNC_DEFER_WINDOW_MS
+      const roundsAreExpensive = lastRoundCost >= SYNC_DEFER_MIN_ROUND_MS
+      if (recentlyEnded && roundsAreExpensive && syncPending.has(userId)) {
+        armDebouncedSync(userId)
+        const ok = await awaitNextSyncRound(userId, 2500)
+        if (!syncPending.has(userId)) {
+          perfCount('sync:deferredRide')
+          return ok
+        }
+        // Not swept (edge: round raced us) → fall through and start ours.
+      }
+      return syncRoundRunner(userId)
+    }
     // Wait for the active round (INCLUDING its trailing rounds — a write
     // that lands mid-round rides the runner's own follow-up).
     const ok = await active
@@ -3055,13 +3167,26 @@ export async function flushAccountSync(userId: string): Promise<boolean> {
  * debounce — if the instance froze (serverless), the "created" collection
  * silently vanished. Callers report `durable` honestly; false = retryable.
  */
-export async function awaitDurabilityGate(userId: string, what: string): Promise<boolean> {
+export async function awaitDurabilityGate(
+  userId: string,
+  what: string,
+  opts?: { budgetMs?: number },
+): Promise<boolean> {
+  // Budget: how long the caller is willing to WAIT for the durability pin.
+  // Default 22s (KV writes — the product's core "a success response means
+  // persisted" contract). File uploads pass a SHORT budget (4s): the file
+  // bytes are already permanently on Telegram the moment sendDocument
+  // returns, so a flood-window on the metadata pin must not stall a 90KB
+  // upload for tens of seconds (the old fixed 22s gate + throttle sleeps is
+  // exactly what made an upload take 30s). The pin flush continues in the
+  // background via the keep-alive guard either way.
+  const budgetMs = opts?.budgetMs ?? 22000
   let timer: ReturnType<typeof setTimeout> | null = null
   const timeout = new Promise<false>((resolve) => {
     timer = setTimeout(() => {
-      console.error(`[store] durability gate deadline (22s) exceeded for ${userId} (${what})`)
+      console.error(`[store] durability gate deadline (${Math.round(budgetMs / 1000)}s) exceeded for ${userId} (${what})`)
       resolve(false)
-    }, 22000)
+    }, budgetMs)
   })
   const gate = flushAccountSync(userId).catch((err) => {
     console.error(`[store] durability gate failed for ${userId} (${what}):`, err)
@@ -4284,6 +4409,8 @@ export function createFileRecord(
     storageMode?: 'server' | 'custom'
     /** The Bot API base URL used at upload time (null/empty = cloud api.telegram.org). */
     botApiBaseUrl?: string | null
+    /** Storage bucket to file the upload under (null = no bucket). */
+    bucket?: string | null
   },
 ): FileRecord {
   const now = new Date().toISOString()
@@ -4299,6 +4426,7 @@ export function createFileRecord(
     telegramFileUniqueId: opts.sent.fileUniqueId,
     storageMode: opts.storageMode ?? 'server',
     botApiBaseUrl: opts.botApiBaseUrl?.trim() || null,
+    bucket: opts.bucket?.trim() || null,
     label: opts.label?.trim() || null,
     isPublic: opts.isPublic ?? true,
     downloads: 0,
@@ -4498,6 +4626,7 @@ export async function uploadFile(
     size: number
     label?: string | null
     isPublic?: boolean
+    bucket?: string | null
   },
 ): Promise<{ record: FileRecord } | { error: string }> {
   if (payload.size <= 0) return { error: 'File is empty.' }
@@ -4570,6 +4699,7 @@ export async function uploadFile(
     isPublic: payload.isPublic,
     storageMode,
     botApiBaseUrl,
+    bucket: payload.bucket ?? null,
   })
   return { record }
 }
@@ -4585,6 +4715,7 @@ export function fileView(f: FileRecord, origin: string) {
     storageMode: f.storageMode ?? 'server',
     /** Whether the file was uploaded via a local Bot API server (null/empty = cloud). */
     botApiBaseUrl: f.botApiBaseUrl ?? null,
+    bucket: f.bucket ?? null,
     label: f.label,
     isPublic: f.isPublic,
     downloads: f.downloads,

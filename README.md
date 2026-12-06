@@ -45,17 +45,44 @@ and you can walk away with it at any time.
 
 Onyx Base is a Next.js application that uses Telegram as its durable storage
 layer (**V8 'Fusion' architecture — collections as small text files**): each
-account's records live as one small gzipped JSON text document per collection
-(rewritten write-and-replace on change — a 100–300KB document upload is
-nearly instant, so a durable `set` costs one document upload + one index pin
-edit), the pinned index message carries a per-collection rev for cross-instance
-reconciliation, large collections shard by key-hash so a single-key change
-rewrites only its own shard, and warm reads are in-memory Map lookups while
-cold collections lazily download exactly their own files. A Telegram bot
-webhook (`/api/v8/telegram` — `/set /get /del /list /stats`) runs on the SAME
-engine as the website, and the dashboard's realtime is an ETag change-feed
-(`/api/v8/poll`) that converges every interface without any sidecar. Full
-details: [docs/v8-fusion.md](docs/v8-fusion.md).
+account's records live as small gzipped JSON text documents per collection,
+the pinned index message carries a per-collection rev for cross-instance
+reconciliation, large collections shard by key-hash, and warm reads are
+in-memory Map lookups while cold collections lazily download exactly their own
+files. A Telegram bot webhook (`/api/v8/telegram` — `/set /get /del /list
+/stats`) runs on the SAME engine as the website, and the dashboard's realtime
+is an ETag change-feed (`/api/v8/poll`) that converges every interface without
+any sidecar. Full details: [docs/v8-fusion.md](docs/v8-fusion.md).
+
+### V8 Fusion V2 — what's new
+
+- **Fixed the 401-after-relogin bug** (root cause: cold serverless instances
+  could not rehydrate V8 accounts — identity is now restored BEFORE the engine
+  boots; login, set, get and delete all work immediately after re-login, even
+  on a fresh instance).
+- **Instant writes at scale**: the engine maintains per-shard buckets
+  incrementally — a single-key write serializes and re-uploads ONLY its own
+  512KB shard (O(changed), not O(table)), with per-shard serialization
+  caching, change-only uploads, and adaptive sync-round coalescing for bursts.
+- **Fast file uploads**: a 90KB upload completes in ~1.5s clean-path (was up
+  to 30s under Telegram flood windows — the metadata pin is now short-bounded
+  and honestly reported via `metadataPending`).
+- **Tables**: collections are tables in the product UI, with declared schemas
+  (typed columns, unique constraints, defaults, JSONB-style json columns).
+- **Auto-generated REST**: `/api/v1/tables/:name/rows` — filtering, sorting,
+  pagination, projection, single/bulk insert, updates, deletes; RLS by
+  construction (rows are engine-scoped to the owner account).
+- **Auto-generated GraphQL**: `/api/v1/graphql` — schema generated from the
+  live tables on every request (typed row types, Json scalar, mutations,
+  depth + complexity guards).
+- **Storage buckets**: public/private bucket policies over the file store
+  (`/api/v1/buckets`), with signed download links for private objects.
+- **Multi-account switching**: an account ring with instant one-tap switching,
+  add-account (API key or email+password) without signing out, and per-account
+  session isolation.
+- **Benchmark framework**: `scripts/perf/bench-v2.ts` — 1M/10M/100M-key
+  dataset loads plus 100k individually-timed operations with CSV exports and
+  percentile reports (results in `scripts/perf/results/`).
 
 <div align="center">
 

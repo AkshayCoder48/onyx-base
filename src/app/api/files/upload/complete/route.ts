@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
     chunkCount?: unknown
     label?: unknown
     isPublic?: unknown
+    bucket?: unknown
     chunks?: unknown
   }
   try {
@@ -55,6 +56,7 @@ export async function POST(req: NextRequest) {
   const chunkSize = Number(body.chunkSize)
   const chunkCount = Number(body.chunkCount)
   const label = typeof body.label === 'string' ? body.label : null
+  const bucket = typeof body.bucket === 'string' && body.bucket.trim() ? body.bucket.trim().toLowerCase() : null
   const isPublic = body.isPublic !== false
   const refs = Array.isArray(body.chunks) ? (body.chunks as ChunkRef[]) : []
 
@@ -86,13 +88,23 @@ export async function POST(req: NextRequest) {
   }
 
   // Reuse the exact same registration path as the single-shot uploader.
+  // Bucket policy: validate + enforce private-bucket privacy (same rule as
+  // the single-shot route).
+  let effectivePublic = isPublic
+  if (bucket) {
+    const { getBucket } = await import('@/lib/buckets')
+    const b = await getBucket(user, bucket)
+    if (!b) return fail(`Bucket "${bucket}" does not exist — create it first.`, 404)
+    if (b.access === 'private') effectivePublic = false
+  }
   const result = await uploadFile(user.dbUserId, {
     file: blob,
     fileName,
     mimeType,
     size,
     label,
-    isPublic,
+    isPublic: effectivePublic,
+    bucket,
   })
 
   // The staged part-messages have served their purpose — always clean up,

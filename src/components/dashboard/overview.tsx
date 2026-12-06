@@ -297,14 +297,14 @@ export function Overview() {
         {/* ── Collections quick list ── */}
         <div className="panel lg:col-span-2 self-start">
           <PanelHeader
-            title="Collections"
+            title="Tables"
             meta={<span className="font-mono">{collections.length}</span>}
             actions={<ViewAllLink onClick={() => setView('collections')} />}
           />
           {collections.length === 0 ? (
             <EmptyState
               icon={<FolderTree className="size-5" />}
-              title="No collections yet"
+              title="No tables yet"
               hint="Collections namespace your keys."
             />
           ) : (

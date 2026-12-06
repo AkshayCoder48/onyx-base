@@ -98,7 +98,7 @@ export function KeysView() {
     <div>
       <PageHeader
         title="Keys"
-        description="Every key across all of your collections, in one flat table."
+        description="Every key across all of your tables, in one flat view."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => refetch()} title="Refresh" className="h-8 border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40 hover:text-zinc-100">

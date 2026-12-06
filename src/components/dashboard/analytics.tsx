@@ -93,7 +93,7 @@ export function AnalyticsView() {
       {/* ── KPI row ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Kpi icon={Activity} label="Events (14d)" value={d.totalEvents} />
-        <Kpi icon={FolderTree} label="Collections" value={d.byCollection.length} />
+        <Kpi icon={FolderTree} label="Tables" value={d.byCollection.length} />
         <Kpi icon={TrendingUp} label="Records" value={totalRecords} />
         <Kpi icon={Type} label="Value types" value={d.byType.length} />
       </div>
@@ -149,7 +149,7 @@ export function AnalyticsView() {
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         {/* ── Records by collection (bar) ── */}
         <div className="panel">
-          <PanelHeader title="Records by collection" meta={<span className="font-mono">{totalRecords} records</span>} />
+          <PanelHeader title="Records by table" meta={<span className="font-mono">{totalRecords} records</span>} />
           <div className="h-64 px-2 py-3">
             {d.byCollection.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">

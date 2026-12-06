@@ -107,11 +107,15 @@ export interface V8DocIo {
 
 interface V8ColState {
   name: string
-  /** DURABLE base entries (null = not loaded — refs only). */
+  /** LIVE content (base + applied writes). Null = not materialized — the
+   * durable refs exist but the shard files were never downloaded (cold
+   * refs-only view); writes land in the pending overlay until then. */
   entries: Map<string, RecordEntry> | null
-  /** Not-yet-durable upserts (the live write overlay). */
+  /** Write bookkeeping — the ops not yet confirmed by a pinned flush. When
+   * the collection is materialized these are already applied to `entries`
+   * (they exist ONLY to mark dirty buckets + give the commit its fold). */
   pendingUpserts: Map<string, RecordEntry>
-  /** Not-yet-durable deletes. */
+  /** Delete bookkeeping — same contract as pendingUpserts. */
   pendingDeletes: Set<string>
   /** Durable shard refs (null = collection not durable yet). */
   shards: V8ShardRef[] | null
@@ -120,7 +124,7 @@ interface V8ColState {
   /** Durable raw serialized bytes + live-key count (from the index ref). */
   bytes: number
   count: number
-  /** Live count maintained incrementally (base + pending overlay). */
+  /** Live count maintained incrementally (= entries.size when loaded). */
   liveCount: number
   /** Earliest record createdAt (UI display). */
   created?: string
@@ -128,6 +132,23 @@ interface V8ColState {
   dropped: boolean
   droppedAt: string
   lastAccess: number
+  /** V2 incremental buckets: the LIVE content partitioned by shard bucket
+   * index (bucketsN buckets). A write mutates exactly ONE bucket — a flush
+   * then serializes only the dirty buckets (O(changed), not O(table)). */
+  buckets: Map<number, Map<string, RecordEntry>> | null
+  /** The shard count `buckets` is partitioned for (-1 = invalid/none). */
+  bucketsN: number
+  /** V2 change-only flush: serialized shard docs from the last build
+   * (index → JSON). A build whose shard count matches reuses every shard
+   * whose bucket no pending op touched — a single-key write then
+   * serializes (and the sync re-uploads) ONLY its own shard instead of the
+   * whole collection. */
+  shardJsonCache: string[]
+  /** The shard count the cache was built for (-1 = never/invalidated). */
+  shardCacheN: number
+  /** Incremental raw-bytes estimate of the live content (split decisions +
+   * materializedBytes accounting — never iterates the whole table). */
+  estBytes: number
 }
 
 function newColState(name: string): V8ColState {
@@ -144,6 +165,11 @@ function newColState(name: string): V8ColState {
     dropped: false,
     droppedAt: '',
     lastAccess: Date.now(),
+    buckets: null,
+    bucketsN: -1,
+    shardJsonCache: [],
+    shardCacheN: -1,
+    estBytes: 0,
   }
 }
 
@@ -168,6 +194,23 @@ function fnv1a(s: string): number {
 
 function entryBytes(rec: RecordEntry): number {
   return rec.key.length + rec.value.length + 96
+}
+
+/** Partition an entry map into `n` hash buckets (the shard assignment is
+ * deterministic: fnv1a(collection\0key) % n). */
+function partitionIntoBuckets(name: string, src: Map<string, RecordEntry>, n: number): Map<number, Map<string, RecordEntry>> {
+  const out = new Map<number, Map<string, RecordEntry>>()
+  for (let i = 0; i < n; i++) out.set(i, new Map())
+  for (const [k, r] of src) {
+    const b = fnv1a(`${name}\0${k}`) % n
+    let m = out.get(b)
+    if (!m) {
+      m = new Map()
+      out.set(b, m)
+    }
+    m.set(k, r)
+  }
+  return out
 }
 
 function stateBytes(st: V8ColState): number {
@@ -292,21 +335,54 @@ export class V8FusionEngine {
     // A pending drop not yet flushed wins over the remote state (our flush
     // will remove the collection from the pin; the delete branch owns it).
     if (st.dropped && st.pendingUpserts.size === 0) return
+    // V2 correctness guard: `entries` is the LIVE content — if this collection
+    // holds unflushed local writes (bookkeeping non-empty), replacing it with
+    // the remote map would DISCARD them. Merge instead: remote base + the
+    // unflushed ops applied on top (the flush supersedes the remote anyway).
+    let install = entries
+    const hasUnflushed = st.pendingUpserts.size > 0 || st.pendingDeletes.size > 0
+    if (install && st.entries && hasUnflushed) {
+      const merged = new Map<string, RecordEntry>(install)
+      for (const [k, r] of st.pendingUpserts) merged.set(k, r)
+      for (const k of st.pendingDeletes) merged.delete(k)
+      install = merged
+    } else if (!install && st.entries && hasUnflushed) {
+      // Lazy refs install onto a written collection: keep the live content
+      // (refs-only pointers would lose the unflushed writes).
+      st.shards = ref.shards ?? []
+      st.rev = ref.rev
+      st.bytes = ref.bytes
+      st.count = ref.count
+      st.created = ref.created
+      st.dropped = false
+      return
+    }
     const prevBytes = st.entries ? stateBytes(st) : 0
-    st.entries = entries
+    st.entries = install
     st.shards = ref.shards ?? []
     st.rev = ref.rev
     st.bytes = ref.bytes
     st.count = ref.count
     st.created = ref.created
     st.dropped = false
-    // live = durable base + pending overlay (overlay wins per key).
-    st.liveCount = (entries ? entries.size : ref.count) + st.pendingUpserts.size
-    for (const k of st.pendingDeletes) {
-      const inBase = entries ? entries.has(k) : true // unknown base: assume durable
-      if (inBase && !st.pendingUpserts.has(k)) st.liveCount = Math.max(0, st.liveCount - 1)
+    // Remote content replaced the local base: invalidate the bucket
+    // partition + serialized-shard cache (rebuilt lazily at the next build)
+    // and resync the byte estimate.
+    st.buckets = null
+    st.bucketsN = -1
+    st.shardCacheN = -1
+    st.shardJsonCache = []
+    st.estBytes = install ? stateBytes(st) : ref.bytes
+    // live = the installed content (unflushed ops were merged into it, or —
+    // when nothing was materialized — the overlay still rides on top).
+    st.liveCount = install ? install.size : ref.count
+    if (!install) {
+      st.liveCount = ref.count + st.pendingUpserts.size
+      for (const k of st.pendingDeletes) {
+        if (!st.pendingUpserts.has(k)) st.liveCount = Math.max(0, st.liveCount - 1)
+      }
     }
-    this.materializedBytes += (entries ? stateBytes(st) : 0) - prevBytes
+    this.materializedBytes += (install ? stateBytes(st) : 0) - prevBytes
     this.evictCleanCollections()
   }
 
@@ -362,6 +438,10 @@ export class V8FusionEngine {
       if (!s2.shards || s2.shards.length === 0) return false
       if (!io) return false
       const merged = new Map<string, RecordEntry>()
+      // V2: per-shard bucket maps (the parse already iterates each doc — zero
+      // extra passes; the bucket partition comes for free on materialization).
+      const bucketMaps = new Map<number, Map<string, RecordEntry>>()
+      const shardN = s2.shards.length
       // Shard downloads are independent — bounded parallelism (6).
       const queue = [...s2.shards]
       const workers = Math.min(6, queue.length)
@@ -375,12 +455,24 @@ export class V8FusionEngine {
           const parsed = parseCollectionDoc(text, this.dbUserId, name)
           if (!parsed) continue
           for (const [k, r] of parsed) merged.set(k, r)
+          bucketMaps.set(item.i, parsed)
         }
       }
       await Promise.all(Array.from({ length: Math.max(1, workers) }, () => pull()))
       if (!s2.entries) {
         s2.entries = merged
         this.materializedBytes += stateBytes(s2)
+        let b = 0
+        for (const r of merged.values()) b += entryBytes(r)
+        s2.estBytes = b
+        // Install the bucket partition (fill any missing index with an
+        // empty map — the partition is dense over 0..shardN-1).
+        const buckets = new Map<number, Map<string, RecordEntry>>()
+        for (let i = 0; i < Math.max(shardN, bucketMaps.size); i++) {
+          buckets.set(i, bucketMaps.get(i) ?? new Map())
+        }
+        s2.buckets = buckets
+        s2.bucketsN = Math.max(shardN, bucketMaps.size)
         s2.lastAccess = Date.now()
         this.evictCleanCollections()
       }
@@ -402,39 +494,85 @@ export class V8FusionEngine {
    */
   async buildShardDocs(
     name: string,
-  ): Promise<{ docs: Array<{ i: number; json: string; entries: RecordEntry[] }>; newN: number; entries: Map<string, RecordEntry>; fold: V8PendingFold } | null> {
+  ): Promise<{ docs: Array<{ i: number; json: string; entries: RecordEntry[]; unchanged: boolean }>; newN: number; entries: Map<string, RecordEntry>; fold: V8PendingFold } | null> {
     const st = this.collections.get(name)
     if (!st) return null
+    // Captured BEFORE any materialization in this call: distinguishes the
+    // warm path (entries already hold the live content — writes applied at
+    // put() time) from the cold path (ensureLoaded just installed the durable
+    // base and any pending overlay still needs merging onto it).
+    const wasMaterialized = !!st.entries
     if (!st.entries && st.shards && st.shards.length > 0) {
       const ok = await this.ensureLoaded(name)
       if (!ok) return null // unreadable base — never blind-overwrite
     }
-    // Full next content (base + pending overlay at THIS instant).
-    const next = new Map<string, RecordEntry>()
-    if (st.entries) for (const [k, r] of st.entries) next.set(k, r)
+    // Fold accounting — the exact pending ops this build covers (the commit
+    // clears only these; mid-upload writes survive).
     const foldedUpserts = new Map<string, RecordEntry>()
-    for (const [k, r] of st.pendingUpserts) {
-      next.set(k, r)
-      foldedUpserts.set(k, r)
+    for (const [k, r] of st.pendingUpserts) foldedUpserts.set(k, r)
+    const foldedDeletes = new Set<string>(st.pendingDeletes)
+
+    // LIVE content for the build. CRITICAL: the pending overlay MUST be merged
+    // onto a base that was just materialized cold — those overlay ops were
+    // never applied to entries (the cold-write hole: "SET succeeded but the
+    // key vanished after the next flush"). The warm path already has every
+    // write applied and returns the SAME map (the commit then skips the
+    // O(N) install and keeps the incremental buckets).
+    let live: Map<string, RecordEntry>
+    if (wasMaterialized) {
+      live = st.entries!
+    } else if (st.entries) {
+      if (st.pendingUpserts.size > 0 || st.pendingDeletes.size > 0) {
+        live = new Map(st.entries)
+        for (const [k, r] of st.pendingUpserts) live.set(k, r)
+        for (const k of st.pendingDeletes) live.delete(k)
+      } else {
+        live = st.entries
+      }
+    } else {
+      // Never materialized (fresh collection): the overlay IS the content.
+      live = new Map(st.pendingUpserts)
     }
-    const foldedDeletes = new Set<string>()
-    for (const k of st.pendingDeletes) {
-      next.delete(k)
-      foldedDeletes.add(k)
+
+    // Byte estimate: incremental when maintained; recompute only when the
+    // state was installed wholesale (rehydrate/materialize paths reset it).
+    if (st.estBytes <= 0 && live.size > 0) {
+      let b = 0
+      for (const r of live.values()) b += entryBytes(r)
+      st.estBytes = b
     }
-    // Estimate raw bytes for the shard split.
-    let raw = 0
-    for (const r of next.values()) raw += r.key.length + r.value.length + 96
-    const newN = targetShardCount(raw, next.size)
-    const buckets: Array<Array<RecordEntry>> = Array.from({ length: newN }, () => [])
-    for (const r of next.values()) {
-      buckets[fnv1a(`${name}\0${r.key}`) % newN].push(r)
+    const newN = targetShardCount(st.estBytes, live.size)
+
+    // Bucket maintenance: rebuild on first build / shard split / invalidation
+    // (O(table), amortized) — between those, a write mutates ONE bucket.
+    if (!st.buckets || st.bucketsN !== newN) {
+      st.buckets = partitionIntoBuckets(name, live, newN)
+      st.bucketsN = newN
     }
-    const docs = buckets.map((bucket, i) => {
-      const doc = buildCollectionDoc(this.dbUserId, name, i, newN, bucket)
-      return { i, json: JSON.stringify(doc), entries: bucket }
-    })
-    return { docs, newN, entries: next, fold: { upserts: foldedUpserts, deletes: foldedDeletes } }
+
+    // Dirty buckets: every bucket a pending op touches.
+    const dirtyBuckets = new Set<number>()
+    for (const k of st.pendingUpserts.keys()) dirtyBuckets.add(fnv1a(`${name}\0${k}`) % newN)
+    for (const k of st.pendingDeletes) dirtyBuckets.add(fnv1a(`${name}\0${k}`) % newN)
+
+    // Change-only serialization: a bucket no pending op touched keeps its
+    // cached JSON (the sync then reuses its durable ref — no re-upload).
+    const reuseCache = st.shardCacheN === newN && st.shardJsonCache.length === newN
+    const docs: Array<{ i: number; json: string; entries: RecordEntry[]; unchanged: boolean }> = []
+    for (let i = 0; i < newN; i++) {
+      const bucket = st.buckets.get(i) ?? new Map<string, RecordEntry>()
+      const cached = reuseCache ? st.shardJsonCache[i] : undefined
+      const arr = [...bucket.values()]
+      if (cached !== undefined && !dirtyBuckets.has(i)) {
+        docs.push({ i, json: cached, entries: arr, unchanged: true })
+        continue
+      }
+      const doc = buildCollectionDoc(this.dbUserId, name, i, newN, bucket.values())
+      docs.push({ i, json: JSON.stringify(doc), entries: arr, unchanged: false })
+    }
+    st.shardJsonCache = docs.map((d) => d.json)
+    st.shardCacheN = newN
+    return { docs, newN, entries: live, fold: { upserts: foldedUpserts, deletes: foldedDeletes } }
   }
 
   /**
@@ -447,8 +585,40 @@ export class V8FusionEngine {
   commitDurable(name: string, ref: V8CollectionRef, entries: Map<string, RecordEntry>, fold?: V8PendingFold): void {
     const st = this.collections.get(name)
     if (!st) return
-    const prevBytes = st.entries ? stateBytes(st) : 0
-    st.entries = entries
+    if (st.dropped) {
+      // Drop confirmed durable: the collection is gone.
+      if (st.entries) this.materializedBytes -= stateBytes(st)
+      this.collections.delete(name)
+      return
+    }
+    // V2: on the normal materialized path the build's live map IS st.entries
+    // (writes applied at once) — no O(N) content install, and the folded ops
+    // clear from the bookkeeping. Only the cold/migration path installs the
+    // merged map wholesale.
+    if (entries !== st.entries) {
+      // Content-shrink guard: a confirm that would DROP live keys beyond the
+      // fold's own deletes is a bug state (observed via a re-run migration
+      // feeding stale sources over live content). Keep the LIVE map — the
+      // next round re-pins the full content — instead of losing writes.
+      const liveSize = st.entries ? st.entries.size : 0
+      const foldDeletes = fold ? fold.deletes.size : 0
+      if (st.entries && entries.size + foldDeletes < liveSize) {
+        console.error(
+          `[v8] shrink-guard: commitDurable(${name}) confirmed=${entries.size} + foldDeletes=${foldDeletes} < live=${liveSize} — keeping live content (the next round re-pins it)`,
+        )
+      } else {
+        const prevBytes = st.entries ? stateBytes(st) : 0
+        st.entries = entries
+        let b = 0
+        for (const r of entries.values()) b += entryBytes(r)
+        st.estBytes = b
+        this.materializedBytes += stateBytes(st) - prevBytes
+        // Content installed wholesale → the bucket partition is stale; the next
+        // build rebuilds it lazily.
+        st.buckets = null
+        st.bucketsN = -1
+      }
+    }
     st.shards = ref.shards
     st.rev = ref.rev
     st.bytes = ref.bytes
@@ -464,20 +634,10 @@ export class V8FusionEngine {
       st.pendingUpserts.clear()
       st.pendingDeletes.clear()
     }
-    if (st.dropped) {
-      // Drop confirmed durable: the collection is gone.
-      this.materializedBytes -= prevBytes
-      this.collections.delete(name)
-      return
-    }
     st.dropped = false
-    // live = durable base + surviving overlay (overlay wins per key).
-    let live = entries.size + st.pendingUpserts.size
-    for (const k of st.pendingDeletes) {
-      if (entries.has(k) && !st.pendingUpserts.has(k)) live = Math.max(0, live - 1)
-    }
-    st.liveCount = live
-    this.materializedBytes += stateBytes(st) - prevBytes
+    // Live count = the materialized content (surviving bookkeeping ops are
+    // already reflected in it).
+    st.liveCount = st.entries ? st.entries.size : ref.count
     this.evictCleanCollections()
   }
 
@@ -537,10 +697,36 @@ export class V8FusionEngine {
     } else if (st.dropped) {
       return // shadowed by the drop
     }
-    const hadPendingDel = st.pendingDeletes.delete(rec.key)
-    const hadBase = st.entries ? st.entries.has(rec.key) : false
-    if (!hadPendingDel && !hadBase && !st.pendingUpserts.has(rec.key)) st.liveCount++
+    const recBytes = entryBytes(rec)
+    if (st.entries) {
+      // V2: materialized collections keep `entries` as the LIVE content —
+      // the write applies directly (one Map set, one bucket set, one estBytes
+      // delta — O(1) instead of the old overlay + O(N) flush merge).
+      const old = st.entries.get(rec.key)
+      const delta = old ? recBytes - entryBytes(old) : recBytes
+      st.entries.set(rec.key, rec)
+      st.estBytes += delta
+      this.materializedBytes += delta
+      if (!old) st.liveCount = st.entries.size
+      if (st.buckets && st.bucketsN > 0) {
+        const b = fnv1a(`${rec.collection}\0${rec.key}`) % st.bucketsN
+        let m = st.buckets.get(b)
+        if (!m) {
+          m = new Map()
+          st.buckets.set(b, m)
+        }
+        m.set(rec.key, rec)
+      }
+    } else {
+      // Cold refs-only collection: the write rides the overlay exactly like
+      // the legacy path (buildShardDocs materializes + merges before flush).
+      const existing = st.pendingUpserts.get(rec.key)
+      st.estBytes += existing ? recBytes - entryBytes(existing) : recBytes
+      if (!existing) st.liveCount++
+    }
+    // Bookkeeping for the flush (dirty-bucket marking + the commit fold).
     st.pendingUpserts.set(rec.key, rec)
+    st.pendingDeletes.delete(rec.key)
     if (!st.created) st.created = rec.createdAt
     this.counters.writes++
   }
@@ -550,10 +736,22 @@ export class V8FusionEngine {
     const st = this.collections.get(collection)
     if (!st) return
     st.lastAccess = Date.now()
-    if (!st.pendingUpserts.has(key) && !st.pendingDeletes.has(key)) {
-      const inBase = st.entries ? st.entries.has(key) : true
-      if (inBase) st.liveCount = Math.max(0, st.liveCount - 1)
+    if (st.entries) {
+      // V2: apply directly to the live content (O(1)).
+      const old = st.entries.get(key)
+      if (old) {
+        st.estBytes -= entryBytes(old)
+        this.materializedBytes -= entryBytes(old)
+      }
+      st.entries.delete(key)
+      st.liveCount = st.entries.size
+      if (st.buckets && st.bucketsN > 0) {
+        st.buckets.get(fnv1a(`${collection}\0${key}`) % st.bucketsN)?.delete(key)
+      }
+    } else if (!st.pendingUpserts.has(key) && !st.pendingDeletes.has(key)) {
+      st.liveCount = Math.max(0, st.liveCount - 1)
     }
+    // Bookkeeping only (the flush marks the bucket dirty; the commit folds).
     st.pendingUpserts.delete(key)
     st.pendingDeletes.add(key)
     void tsIso

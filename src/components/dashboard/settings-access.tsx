@@ -304,7 +304,7 @@ export function AccessTab() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="st-col" className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Collection</Label>
+                <Label htmlFor="st-col" className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Table</Label>
                 <Input
                   id="st-col"
                   value={fCollection}

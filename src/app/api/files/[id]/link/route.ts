@@ -6,7 +6,7 @@ import {
   invalidateCachedFileUrl,
   getCachedTelegramDirectUrl,
 } from '@/lib/telegram'
-import { DOWNLOAD_LINK_TTL_MS } from '@/lib/download-token'
+import { DOWNLOAD_LINK_TTL_MS, mintFreshDownloadToken } from '@/lib/download-token'
 import { logAction } from '@/lib/kv'
 
 export const runtime = 'nodejs'
@@ -88,6 +88,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   await logAction(user, 'file.link', undefined, `${file.fileName} (force=${force})`, 'dashboard')
 
+  // V2: also mint a SIGNED time-limited proxied link (/f/<fileId>?t=…&e=…)
+  // — the documented token flow, now actually served: works for BOTH public
+  // and PRIVATE files (and private-bucket files) because the signature is the
+  // credential, and never exposes the Telegram URL to the client.
+  const minted = mintFreshDownloadToken(file.fileId)
+  const signedProxyUrl = `${proxyUrl}${proxyUrl.includes('?') ? '&' : '?'}t=${encodeURIComponent(minted.token)}&e=${minted.expiresAt}`
+
   return ok({
     // The primary URL — Telegram's direct cloud link. Telegram revokes it
     // after ~1 hour. This is what the UI shows in the "Download URL" field.
@@ -95,6 +102,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // The proxied URL on our origin — permanent for public files, works as a
     // fallback. NOT shown by default in the UI but available if needed.
     proxyUrl,
+    // Signed time-limited proxied link (the "presigned" URL): valid until
+    // signedExpiresAt, serves public/private/private-bucket files.
+    signedProxyUrl,
+    signedExpiresAt: minted.expiresAt,
     expiresAt,
     /** Seconds until the link stops working — the UI shows a countdown. */
     expiresInSec: Math.floor((expiresAt - Date.now()) / 1000),

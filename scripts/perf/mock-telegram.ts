@@ -22,6 +22,11 @@ interface RigMessage {
   deleted: boolean
 }
 
+// Boot epoch: file ids stay unique across /__reset (real Telegram never
+// reuses file ids — a reset + id reuse made the app's 55-min URL cache serve
+// stale paths → spurious 502s mid-test that production can never hit).
+const BOOT_EPOCH = Date.now().toString(36)
+
 const state = {
   nextId: 1,
   messages: new Map<number, RigMessage>(),
@@ -213,6 +218,10 @@ const server = Bun.serve({
         const msg = state.messages.get(id)
         if (!msg || msg.deleted) return json({ ok: false, description: 'message to delete not found' })
         msg.deleted = true
+        // Free the document bytes — write-and-replace churn deletes
+        // superseded shards; without this the rig's RAM grows with every
+        // replaced document during large benchmarks.
+        if (msg.document) msg.document.bytes = new Uint8Array(0)
         if (state.pinnedId === id) state.pinnedId = null
         return json({ ok: true, result: true })
       }
@@ -229,7 +238,7 @@ const server = Bun.serve({
         if (!(doc instanceof File)) return json({ ok: false, description: 'missing document' })
         const bytes = new Uint8Array(await doc.arrayBuffer())
         const id = state.nextId++
-        const fileId = `rig-file-${id}`
+        const fileId = `rig-${BOOT_EPOCH}-file-${id}`
         state.messages.set(id, {
           id,
           text: null,

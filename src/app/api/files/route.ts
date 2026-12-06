@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
 
   const label = (form.get('label') as string | null)?.trim() || null
   const publicFlag = form.get('public')
+  const bucket = (form.get('bucket') as string | null)?.trim()?.toLowerCase() || null
   const isPublic = publicFlag === null ? true : publicFlag !== 'false'
 
   const fileName = file.name || 'untitled'
@@ -95,13 +96,24 @@ export async function POST(req: NextRequest) {
 
   let result: Awaited<ReturnType<typeof uploadFile>>
   try {
+    // Bucket routing: a named bucket must exist; a PRIVATE bucket forces
+    // the file private regardless of the isPublic flag (a public bucket never
+    // makes an explicitly-private file public).
+    let bucketAccess: 'public' | 'private' | null = null
+    if (bucket) {
+      const { getBucket } = await import('@/lib/buckets')
+      const b = await getBucket(user, bucket)
+      if (!b) return fail(`Bucket "${bucket}" does not exist — create it first.`, 404)
+      bucketAccess = b.access
+    }
     result = await uploadFile(user.dbUserId, {
       file: file as unknown as Blob,
       fileName,
       mimeType,
       size: file.size,
       label,
-      isPublic,
+      isPublic: bucketAccess === 'private' ? false : isPublic,
+      bucket,
     })
   } catch (err) {
     console.error('[files] upload failed:', err)
@@ -121,15 +133,25 @@ export async function POST(req: NextRequest) {
     return fail(msg, status)
   }
 
-  // Durability gate: wait (bounded) for the manifest pin that carries the new
-  // file record. Never claim success before the write is durably mirrored.
-  const durable = await awaitDurabilityGate(user.userId, 'file.upload').catch(() => false)
+  // Durability gate (fast-file semantics): the file BYTES are permanent on
+  // Telegram the moment sendDocument succeeded — that is already a durable
+  // write. The account core-doc pin (metadata cross-instance visibility) gets
+  // a SHORT-bounded wait: a clean network confirms it in ~1-2s; under a
+  // Telegram flood window we refuse to make the user wait tens of seconds
+  // (the old 22s gate is what made a 90KB upload take 30s). The flush keeps
+  // running server-side (keep-alive) and lands seconds later — we say so
+  // honestly via `metadataPending` instead of blocking.
+  const durable = await awaitDurabilityGate(user.userId, 'file.upload', { budgetMs: 4000 }).catch(() => false)
 
   await logAction(user, 'file.upload', undefined, `${fileName} (${file.size} bytes)`, 'dashboard')
 
   return ok({
     file: fileView(result.record, getPublicOrigin(req)),
     durable,
+    /** Bytes are permanently stored on Telegram (sendDocument succeeded). */
+    fileDurable: true,
+    /** Core-doc pin still flushing in the background (true = not yet confirmed). */
+    metadataPending: !durable,
     maxFileSize: MAX_FILE_SIZE,
     maxFileUploadBytes: effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
   })

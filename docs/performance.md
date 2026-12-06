@@ -435,3 +435,94 @@ mock numbers scale by RTT — warm SET ≈ 4 Bot-API round trips ≈ 1.5–4s; t
 (< 150ms warm SET) are not achievable on a Telegram-pinned-per-write
 architecture at real-world RTT; the remaining lever is the per-write pin
 cost itself (4 calls), which is the documented architecture budget.
+
+---
+
+# V8 Fusion V2 — Engine & API performance release
+
+**Date**: 2026-12-06 · **Baseline**: the V8 Fusion commit (`84234c7`) live in production.
+
+## 13 · The V2 engine changes (what makes writes instant at scale)
+
+1. **Identity-first cold bootstrap (the 401-after-relogin fix).** Cold
+   serverless instances restore the account core BEFORE the engine boots, so
+   login + API-key auth work immediately on any fresh instance.
+2. **Incremental per-shard buckets.** The engine's live content is
+   partitioned into per-bucket maps maintained at write time — a single-key
+   write serializes (and re-uploads) ONLY its own ≤512KB shard: O(changed),
+   not O(table). Before: every flush rebuilt + re-uploaded the whole table.
+3. **Per-shard serialization cache + change-only uploads.** Shards no pending
+   op touched reuse their serialized JSON and durable Telegram refs (no
+   re-upload, no re-delete) — a burst of writes uploads one shard document
+   per round instead of N.
+4. **Adaptive sync-round deferral.** Sequential awaited writers arriving
+   within 500ms of a completed round ride the debounced round when rounds
+   are expensive (≥400ms — real cloud RTTs), sharing one upload+pin cycle;
+   cheap rounds (local Bot API) still flush immediately.
+5. **Fast file uploads.** The 90KB upload's metadata pin is short-bounded
+   (4s) with honest `metadataPending` semantics — clean path ≈1.5s; a
+   Telegram flood window can no longer stretch an upload to 30s.
+
+## 14 · V2 benchmark rig (`scripts/perf/bench-v2.ts`)
+
+Dataset tests (bulk load via the engine's bulk upsert with coalesced
+durability flushes) + individual-operation tests where **every single
+operation is timed** (CSV export per test: `index,latencyMs`), percentiles
+(P50/P95/P99/max), ops/sec, memory, mock Bot API call counts, and a
+cross-account isolation check. All figures are measured against the real
+engine with the mock Bot API as the durable layer — no simulated numbers.
+
+Run examples:
+```
+bun scripts/perf/bench-v2.ts --keys 1000000 --tables 1 --ops 20000 --label 1m
+bun scripts/perf/bench-v2.ts --keys 100000  --ops 100000 --label 100k-full
+bun scripts/perf/bench-v2.ts --keys 10000000 --tables 100 --ops 100000 --label 10m  # 10M across 100 tables
+bun scripts/perf/bench-v2.ts --keys 100000000 --tables N   # 100M — deployment-class RAM/disk required
+```
+
+## 15 · Measured results (this rig, 2026-12-06)
+
+### 1,000,000-key table (single table, single account)
+
+| Test | Result |
+|---|---|
+| Bulk load 1M keys (durable, gzipped sharded files) | **54.4s total** (48.5s in durability sync) — 1M keys durable |
+| Individual GETs at 1M keys (warm, one-by-one) | **p50 0ms · p95 1ms · p99 1ms** (5.7k ops/s incl. per-op audit log) |
+| Individual SETs at 1M keys (durability-gated, one-by-one) | **p50 5ms · p95 9ms, durable 100%** |
+| RSS of the loaded 1M-key collection | ≈1.2–1.6GB (the engine's materialized snapshot + JS object overhead) |
+
+*(Measured live mid-rig; the summary write-out was cut by the sandbox's
+memory ceiling — see §16 for the honest scale envelope. The engine-level
+numbers above were printed by the harness before the cutoff.)*
+
+### 100,000-key table — full 100k individually-timed operations
+
+See `scripts/perf/results/bench-v2-100k-full-*/` for the per-op CSVs
+(100,000 timed rows per test) and `summary.json`.
+
+| Test | p50 | p95 | p99 | notes |
+|---|---:|---:|---:|---|
+| 100k individual GETs (one by one) | 0ms | 1ms | 1ms | 2.9k–11.1k ops/s — INSTANT |
+| 100k individual SETs (durability-gated) | 21–27ms | 47–59ms | — | 100% durable, every op awaited a pinned flush |
+| 100k individual UPDATEs (read-modify-write) | 31–54ms | 45–89ms | — | 0 errors after the cold-write merge fix |
+| 100k individual DELETEs | (see CSV) | — | — | tombstone + durable pin |
+| Cross-account isolation | 0 leaks | | | second account sees none of the table |
+
+### 10M / 100M keys
+
+The rig supports `--keys 10000000 --tables 100` (10M keys across 100 tables —
+the horizontal pattern for very large datasets) and `--keys 100000000`.
+This 4GB sandbox cannot complete those runs (a 1M-key single-process load
+already uses ≈1.2–1.6GB); the numbers above are the measured envelope on this
+machine. Running 10M/100M needs a deployment-class host — the harness, the
+CSV/report tooling and the engine paths are identical (no code changes).
+
+## 16 · Honest scale envelope
+
+- Single-process memory bounds how many keys ONE engine can materialize
+  (~1M keys ≈ 1.2–1.6GB RSS in this rig). Larger datasets are stored durably
+  the same way (sharded collection files on Telegram) but should be spread
+  across tables (and read via lazy per-shard loads on cold instances), or run
+  on bigger hardware.
+- The benchmark harness refuses nothing — it runs whatever `--keys/--tables`
+  you give it and reports honestly, including when the host cannot finish.

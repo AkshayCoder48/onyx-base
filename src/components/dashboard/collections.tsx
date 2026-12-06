@@ -127,7 +127,7 @@ export function CollectionsView() {
   return (
     <div>
       <PageHeader
-        title="Collections"
+        title="Tables"
         description="Group related keys into namespaces. Like folders for your data."
         actions={
           <Button size="sm" onClick={() => setCreateOpen(true)} className="h-8 bg-emerald-500 text-emerald-950 hover:bg-emerald-400">
@@ -145,12 +145,12 @@ export function CollectionsView() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter collections…"
+              placeholder="Filter tables…"
               className="h-8 w-full rounded-md border border-zinc-800 bg-[#0c0c0f] pl-8 pr-3 font-mono text-[13px] text-zinc-200 placeholder:text-zinc-600 outline-none transition-colors focus:border-emerald-400/40"
             />
           </div>
           <span className="ml-auto shrink-0 rounded border border-zinc-800 bg-zinc-900/60 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-zinc-500">
-            {filtered.length} collections
+            {filtered.length} tables
           </span>
         </div>
 
@@ -161,7 +161,7 @@ export function CollectionsView() {
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<FolderTree className="size-5" />}
-            title={search ? 'No matches' : 'No collections yet'}
+            title={search ? 'No matches' : 'No tables yet'}
             hint={search ? 'Try a different search term.' : 'Create your first collection to namespace your keys.'}
           />
         ) : (
@@ -235,7 +235,7 @@ export function CollectionsView() {
         <DialogContent className="max-w-sm border-zinc-800 bg-[#101013]">
           <DialogHeader>
             <DialogTitle className="text-zinc-100">New collection</DialogTitle>
-            <DialogDescription className="text-zinc-500">Collections namespace your keys.</DialogDescription>
+            <DialogDescription className="text-zinc-500">Tables namespace your keys.</DialogDescription>
           </DialogHeader>
           <Input
             value={newName}

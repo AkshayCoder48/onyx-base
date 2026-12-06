@@ -47,6 +47,8 @@ const CHUNK_RETRIES = 3
 export interface UploadOptions {
   label?: string | null
   isPublic?: boolean
+  /** Storage bucket to file the upload under (optional). */
+  bucket?: string | null
   onProgress?: (p: UploadProgress) => void
   signal?: AbortSignal
 }
@@ -106,6 +108,7 @@ async function singleShot(apiKey: string, file: File, opts: UploadOptions): Prom
   form.append('file', file, file.name)
   if (opts.label) form.append('label', opts.label)
   if (opts.isPublic === false) form.append('isPublic', 'false')
+  if (opts.bucket) form.append('bucket', opts.bucket)
 
   const res = await fetch('/api/files', {
     method: 'POST',
@@ -205,6 +208,7 @@ async function chunked(apiKey: string, file: File, opts: UploadOptions): Promise
       chunkCount,
       label: opts.label ?? null,
       isPublic: opts.isPublic !== false,
+      bucket: opts.bucket ?? null,
       chunks,
     })
     if (!done.ok || !done.file) {

@@ -225,7 +225,7 @@ export function UsageView() {
           <PanelHeader title="Data footprint" meta={<span className="font-mono">from stats</span>} />
           <div className="grid grid-cols-2 gap-3 px-4 py-3">
             <StatCell label="Records" value={stats ? String(stats.records) : '—'} />
-            <StatCell label="Collections" value={stats ? String(stats.collections) : '—'} />
+            <StatCell label="Tables" value={stats ? String(stats.collections) : '—'} />
             <StatCell label="Indexed size" value={stats ? formatBytes(stats.storageBytes) : '—'} />
             <StatCell label="API requests" value={stats ? String(stats.logs) : '—'} />
           </div>

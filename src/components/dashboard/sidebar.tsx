@@ -55,7 +55,7 @@ export const NAV_GROUPS: NavGroup[] = [
     group: 'Database',
     items: [
       { key: 'database', label: 'Data Explorer', icon: Table2 },
-      { key: 'collections', label: 'Collections', icon: FolderTree },
+      { key: 'collections', label: 'Tables', icon: Table2 },
       { key: 'keys', label: 'Keys', icon: KeyRound },
     ],
   },

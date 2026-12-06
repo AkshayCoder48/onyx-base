@@ -298,17 +298,38 @@ export async function syncV8Account(userId: string, opts: V8SyncOpts = {}): Prom
         failed = true
         break // unreadable base — fail the attempt honestly, never overwrite
       }
-      const refs = await mapBounded(built.docs, 4, async (d) =>
+      // V2 change-only upload: shards whose serialized content is UNCHANGED
+      // since the last confirmed flush keep their durable refs — no
+      // re-upload, no re-delete. A single-key write uploads exactly ONE
+      // shard document instead of the whole collection; large tables stop
+      // paying O(collection) bytes per write.
+      const localByIndex = new Map<number, V8ShardRef>()
+      for (const s of local.shards ?? []) localByIndex.set(s.i, s)
+      const needUpload = built.docs.filter((d) => !(d.unchanged && localByIndex.has(d.i)))
+      const uploadedRefs = await mapBounded(needUpload, 4, async (d) =>
         io.uploadDoc(d.json, collectionFileName(userId, name, d.i, built.newN), collectionCaption(userId, name, d.i, built.newN)),
       )
-      if (refs.some((r) => r === null)) {
+      if (uploadedRefs.some((r) => r === null)) {
         failed = true
         break // upload failed — orphaned docs are harmless; the retry re-runs
       }
-      stats.shardUploads += refs.length
-      const shardRefs: V8ShardRef[] = refs.map((r, i) => ({ i: built.docs[i].i, fileId: r!.fileId, messageId: r!.messageId, bytes: r!.bytes, count: built.docs[i].entries.length }))
+      stats.shardUploads += uploadedRefs.length
+      let upCursor = 0
+      const shardRefs: V8ShardRef[] = built.docs.map((d) => {
+        const reused = d.unchanged ? localByIndex.get(d.i) : undefined
+        if (reused) {
+          return { i: d.i, fileId: reused.fileId, messageId: reused.messageId, bytes: reused.bytes, count: d.entries.length }
+        }
+        const r = uploadedRefs[upCursor++]!
+        return { i: d.i, fileId: r.fileId, messageId: r.messageId, bytes: r.bytes, count: d.entries.length }
+      })
       const now = new Date().toISOString()
-      const oldShardMessageIds = (entry.collections?.[name]?.shards ?? local.shards ?? []).map((s) => s.messageId)
+      // Cleanup: only the messages we actually REPLACED (unchanged shards
+      // keep their live Telegram documents — they are still referenced).
+      const replacedIndexes = new Set(needUpload.map((d) => d.i))
+      const oldShardMessageIds = (entry.collections?.[name]?.shards ?? local.shards ?? [])
+        .filter((s) => replacedIndexes.has(s.i))
+        .map((s) => s.messageId)
       if (eng.isPendingDrop?.(name)) {
         // Collection deleted: remove from the index; files quietly cleaned.
         delete newCollections[name]
@@ -541,12 +562,45 @@ export async function rehydrateV8Account(
 }> {
   const a = adapter
   if (!a) return { attempted: false, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0 }
-  const eng = a.engineForV8(userId)
-  const io = a.makeDocIo(userId)
-  if (!eng || !io) return { attempted: false, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0 }
+
+  // ── COLD-INSTANCE BOOTSTRAP: identity BEFORE the engine ─────────────────
+  // The engine registry (engineForV8) and the account-bound doc-IO
+  // (makeDocIo) both resolve through the user's DB id — which a fresh
+  // serverless instance only learns from the core manifest itself. The V8
+  // port originally obtained the engine FIRST, so on every cold instance
+  // rehydrateV8Account was a silent no-op (attempted:false): authenticate()'s
+  // rehydrate-on-miss restored NOTHING, and email+password login failed with
+  // "Incorrect email or password" even though the credentials were correct —
+  // the exact "logged back in with my password and still unauthorized" bug.
+  // (V7 already restored the core before engine work; this restores that
+  // ordering.) Download the core doc with the DEFAULT env credentials (the
+  // same route the account index came from), restore identity, THEN obtain
+  // the engine + account-bound IO.
+  let counts = { users: 0, apiKeys: 0, records: 0, logs: 0, files: 0 }
+  let eng = a.engineForV8(userId)
+  let io = a.makeDocIo(userId)
+  if (!eng) {
+    const bootText = docCacheGet(entry.core.fileId) ?? (await downloadJsonDocument(entry.core.fileId))
+    if (bootText === null) {
+      return { attempted: true, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0, error: 'core doc download failed (cold bootstrap)' }
+    }
+    docCacheSet(entry.core.fileId, bootText)
+    let bootCore: AccountManifest
+    try {
+      bootCore = JSON.parse(bootText) as AccountManifest
+    } catch (err) {
+      return { attempted: true, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0, error: `core parse: ${(err as Error).message}` }
+    }
+    counts = a.restoreCoreManifest(bootCore)
+    eng = a.engineForV8(userId)
+    io = a.makeDocIo(userId)
+  }
+  if (!eng || !io) return { attempted: true, ...counts, records: 0, error: 'no engine/doc-io after core restore' }
   eng.bindIo(io)
   try {
-    // 1. Core doc → identity.
+    // 1. Core doc → identity (warm path; after the bootstrap above the
+    // docCache hit + restoreCoreManifest's idempotent dedup make this a
+    // cheap no-op that just refreshes logs/files counts).
     const coreText = docCacheGet(entry.core.fileId) ?? (await downloadJsonDocument(entry.core.fileId))
     if (coreText === null) return { attempted: true, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0, error: 'core doc download failed' }
     docCacheSet(entry.core.fileId, coreText)
@@ -556,7 +610,14 @@ export async function rehydrateV8Account(
     } catch (err) {
       return { attempted: true, users: 0, apiKeys: 0, records: 0, logs: 0, files: 0, error: `core parse: ${(err as Error).message}` }
     }
-    const counts = a.restoreCoreManifest(core)
+    const warmCounts = a.restoreCoreManifest(core)
+    counts = {
+      users: counts.users + warmCounts.users,
+      apiKeys: counts.apiKeys + warmCounts.apiKeys,
+      records: counts.records + warmCounts.records,
+      logs: counts.logs + warmCounts.logs,
+      files: counts.files + warmCounts.files,
+    }
 
     // 2. Collection files (skip unchanged revs; parallel, bounded).
     const changed = Object.entries(entry.collections ?? {}).filter(([name, cref]) => !eng.hasCollectionAtRev(name, cref.rev))

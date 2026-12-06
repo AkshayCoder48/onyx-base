@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Menu, ChevronRight, ChevronDown, LogOut, ArrowUpRight } from 'lucide-react'
+import { Menu, ChevronRight, ChevronDown, LogOut, ArrowUpRight, Repeat, UserPlus, X } from 'lucide-react'
 import { Sidebar, NavSheet, findNavItem } from './sidebar'
 import { Overview } from './overview'
 import { DatabaseView } from './database'
@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { AddAccountDialog } from './account-switcher'
 import { toast } from 'sonner'
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -153,12 +154,14 @@ function UserChip() {
   const user = useOnyxBase((s) => s.user)
   const accounts = useOnyxBase((s) => s.accounts)
   const switchAccount = useOnyxBase((s) => s.switchAccount)
+  const removeAccount = useOnyxBase((s) => s.removeAccount)
   const setView = useOnyxBase((s) => s.setView)
   const setSettingsTab = useOnyxBase((s) => s.setSettingsTab)
   const clearSession = useOnyxBase((s) => s.clearSession)
   const isAdmin = !!useOnyxBase((s) => s.user?.isAdmin)
   const adminMode = useOnyxBase((s) => s.useAdminMode)
   const setAdminMode = useOnyxBase((s) => s.setAdminMode)
+  const [addOpen, setAddOpen] = useState(false)
 
   function signOut() {
     clearSession()
@@ -174,6 +177,20 @@ function UserChip() {
     .toUpperCase()
 
   const others = accounts.filter((a) => a.userId !== user?.userId)
+
+  /* Instant switch: the arrow cycles to the NEXT saved account (round-robin).
+     Present exactly when 2+ accounts are registered — the affordance the
+     account system calls for. */
+  function cycleAccount() {
+    if (others.length === 0) return
+    const order = accounts.map((a) => a.userId)
+    const pos = order.indexOf(user?.userId ?? '')
+    const next = order[(pos + 1) % order.length]
+    if (next && next !== user?.userId) {
+      switchAccount(next)
+      toast.success(`Switched to ${next}`)
+    }
+  }
 
   return (
     <DropdownMenu>
@@ -196,6 +213,18 @@ function UserChip() {
           <ChevronDown className="size-3 text-zinc-500" />
         </button>
       </DropdownMenuTrigger>
+      {/* Switch arrow: 2+ accounts → one tap cycles to the next account. */}
+      {others.length > 0 && (
+        <button
+          onClick={cycleAccount}
+          className="flex h-7 items-center gap-1 rounded-md border border-zinc-800 bg-[#101013] px-1.5 text-[11px] font-mono text-emerald-400 transition-colors hover:border-emerald-400/40 hover:text-emerald-300"
+          title={`Switch account — next: ${others[0]?.userId}`}
+          aria-label="Switch account"
+        >
+          <Repeat className="size-3" />
+          <span className="hidden max-w-24 truncate sm:block">{others[0]?.userId}</span>
+        </button>
+      )}
       <DropdownMenuContent align="end" className="w-60 border-zinc-800 bg-[#101013]">
         <DropdownMenuLabel className="space-y-0.5">
           <div className="truncate text-[13px] font-medium text-zinc-100">{user?.userId}</div>
@@ -226,11 +255,34 @@ function UserChip() {
                   <span className="block truncate text-[12px]">{a.user?.name ?? a.userId}</span>
                   <span className="block truncate font-mono text-[10px] text-zinc-600">{a.userId}</span>
                 </span>
+                {/* Remove this account from the local selector (the account
+                    stays on the server — only this device's saved session is
+                    dropped). */}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    removeAccount(a.userId)
+                    toast.info(`Removed ${a.userId} from this device`)
+                  }}
+                  className="grid size-5 shrink-0 place-items-center rounded text-zinc-600 hover:bg-zinc-800 hover:text-red-400"
+                  aria-label={`Remove ${a.userId} from account list`}
+                  title="Remove from this device"
+                >
+                  <X className="size-3" />
+                </button>
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator className="bg-zinc-800" />
           </>
         )}
+        {/* Add account — always available (the primary option when no second
+            account is registered yet). */}
+        <DropdownMenuItem
+          onSelect={() => setAddOpen(true)}
+          className="gap-2 text-emerald-400 focus:bg-emerald-500/10 focus:text-emerald-300"
+        >
+          <UserPlus className="size-4" /> Add account
+        </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
             setSettingsTab('general')
@@ -260,6 +312,8 @@ function UserChip() {
           <LogOut className="size-4" /> Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
+      {/* Add-account dialog (sign in to another account without signing out). */}
+      <AddAccountDialog open={addOpen} onOpenChange={setAddOpen} />
     </DropdownMenu>
   )
 }

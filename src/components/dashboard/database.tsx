@@ -242,7 +242,7 @@ export function DatabaseView() {
           ) : records.length === 0 ? (
             <EmptyState
               icon={<DbIcon className="size-5" />}
-              title={search || typeFilter !== 'all' ? 'No matches' : 'No keys in this collection'}
+              title={search || typeFilter !== 'all' ? 'No matches' : 'No keys in this table'}
               hint={search || typeFilter !== 'all' ? 'Try a different search term or filter.' : 'Create your first key here to get started.'}
               action={
                 !search && typeFilter === 'all' && (
@@ -387,13 +387,13 @@ function CollectionRail() {
   return (
     <aside className="panel hidden w-56 shrink-0 self-start md:block">
       <PanelHeader
-        title="Collections"
+        title="Tables"
         actions={
           <button
             onClick={() => setCreateOpen(true)}
             className="grid size-6 place-items-center rounded-md text-zinc-500 hover:bg-zinc-800/40 hover:text-emerald-400"
-            title="New collection"
-            aria-label="New collection"
+            title="New table"
+            aria-label="New table"
           >
             <FolderPlus className="size-3.5" />
           </button>
@@ -406,7 +406,7 @@ function CollectionRail() {
             type="text"
             value={railSearch}
             onChange={(e) => setRailSearch(e.target.value)}
-            placeholder="Search collections"
+            placeholder="Search tables"
             className="h-7 w-full rounded-md border border-zinc-800 bg-[#0c0c0f] pl-7 pr-2 font-mono text-[12px] text-zinc-200 placeholder:text-zinc-600 outline-none transition-colors focus:border-emerald-400/40"
           />
         </div>
@@ -453,7 +453,7 @@ function CollectionRail() {
                   onClick={() => setDeleteTarget(c)}
                   className="hidden shrink-0 text-zinc-600 hover:text-red-400 group-hover:block"
                   title={`Delete "${c.name}"`}
-                  aria-label={`Delete collection ${c.name}`}
+                  aria-label={`Delete table ${c.name}`}
                 >
                   <Trash2 className="size-3" />
                 </button>

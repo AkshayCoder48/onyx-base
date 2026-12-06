@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import {
   BookOpen,
+  Table2,
   Copy,
   Check,
   Terminal,
@@ -922,8 +923,8 @@ localStorage.removeItem('cloudkv-session')`} />
             />
             <FeatureCard
               icon={<FolderTree className="size-4" />}
-              title="Collections"
-              body="Group keys into named collections (default, cache, metrics, …). Create, rename, and delete whole collections in one action — deleting a collection also wipes every record inside it and mirrors the deletion to Telegram. Use collections to keep unrelated data (config vs. analytics vs. user state) cleanly separated without a second account."
+              title="Tables"
+              body="Group keys into named tables (default, cache, metrics, …). Create and delete whole tables in one action — deleting a table also wipes every record inside it and mirrors the deletion to Telegram. Use tables to keep unrelated data (config vs. analytics vs. user state) cleanly separated without a second account. (API paths keep the /v1/collections naming for compatibility.)"
             />
             <FeatureCard
               icon={<HardDrive className="size-4" />}
@@ -939,6 +940,21 @@ localStorage.removeItem('cloudkv-session')`} />
               icon={<Share2 className="size-4" />}
               title="Public Share"
               body="Create scoped, rate-limited, expiring, revocable share tokens that wrap exactly one (collection, key) pair. Choose mode (read / write / readwrite), allowed ops (set / incr / append), max value length, incr bounds, per-IP rate limit, and TTL. Each token comes with copy-paste-ready readUrl and writeUrl — safe to embed in CodePen, static HTML, or browser extensions."
+            />
+            <FeatureCard
+              icon={<Table2 className="size-4" />}
+              title="Auto-Generated REST (Tables)"
+              body="Tables are real database surfaces now: POST /api/v1/tables creates a table with an optional schema (typed columns, unique + nullability constraints, JSONB-style json columns, defaults). The rows endpoint GET /api/v1/tables/:name/rows supports filtering (eq, neq, gt, gte, lt, lte, like, in, exists), sorting, limit/offset pagination and column projection — plus insert (single or bulk), PATCH/PUT updates and DELETE by row or by filter. Every row is engine-scoped to your account: cross-account access is impossible at the storage layer (row-level security by construction)."
+            />
+            <FeatureCard
+              icon={<Zap className="size-4" />}
+              title="Auto-Generated GraphQL"
+              body="POST /api/v1/graphql with { query, variables } — the schema is generated from your LIVE tables on every request: typed row types for schema-declared tables (JSONB columns map to a Json scalar), per-table queries, generic rows(table, filter, sort, limit, offset) plus mutations (insertRow, updateRow, deleteRow, createTable, dropTable). Depth and field-count limits keep expensive queries off the platform. GET /api/v1/graphql lists the currently generated queries and mutations."
+            />
+            <FeatureCard
+              icon={<HardDrive className="size-4" />}
+              title="Storage Buckets"
+              body="Group files into buckets with per-bucket access policies: a private bucket makes every file in it non-public (403 without a signed link) even when the file row says public; a public bucket never overrides an explicitly private file. Create and manage buckets via /api/v1/buckets (create, list, flip access, drop) and upload into one with the bucket form field — signed (presigned-style) download links still serve private-bucket files with expiry."
             />
             <FeatureCard
               icon={<TerminalSquare className="size-4" />}
@@ -1232,7 +1248,7 @@ echo curl_exec($ch), "\\n";` },
           <div className="space-y-3">
             <h4 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground/70">Collections</h4>
             <EndpointCard method="GET" path="/v1/collections" title="List collections" auth="required" description="Returns every collection with its record count." />
-            <EndpointCard method="GET" path="/v1/collections/:name" title="Collection detail" auth="required" description="Returns metadata for one collection." />
+            <EndpointCard method="GET" path="/v1/collections/:name" title="Table detail" auth="required" description="Returns metadata for one table." />
           </div>
 
           {/* API key management endpoints */}
