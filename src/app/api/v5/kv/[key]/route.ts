@@ -5,7 +5,7 @@
  */
 import { NextRequest } from 'next/server'
 import { withV5Handler, V5Error } from '@/lib/v5/handler'
-import { kvGet, kvSet, kvDelete } from '@/lib/v5/kv'
+import { kvGet, kvSet, kvDelete, isOwnerBridged } from '@/lib/v5/kv'
 import { beginOp, completeOp, OpConflictError } from '@/lib/v5/ops'
 
 export const runtime = 'nodejs'
@@ -81,15 +81,17 @@ export const DELETE = withV5Handler({
     const key = decodeKey((await routeCtx!.params).key)
     const collection = req.nextUrl.searchParams.get('collection') || 'default'
     const wasLive = await kvDelete(ctx.user!.owner, key, collection)
-    // DETERMINISTIC PROPAGATION: the queue is throttled per instance — when
-    // the delete is the LAST write, a throttled-out queue never ships the
-    // tombstone and the id ghosts. Ship the KB-sized kv-delta NOW (bounded,
-    // coalesced per instance); the idle-cadence full snapshot reconciles
-    // anything the delta races lose. Blobmeta rides the blobs channel.
-    // `propagated` tells the caller whether the delta shipped so it can
-    // retry (possibly on a healthier instance) when Telegram is flooded.
+    // DETERMINISTIC PROPAGATION — LEGACY PATH ONLY. Bridged owners ride the
+    // V8 Fusion engine: the delete's tombstone rides the shard flush + the
+    // pinned index swap (durable, verified), so shipping a v5 kv-delta
+    // document here would only resurrect the retired v5-delta channel.
+    // Non-bridged owners keep the old behavior: the queue is throttled per
+    // instance — when the delete is the LAST write, a throttled-out queue
+    // never ships the tombstone and the id ghosts. `propagated` tells the
+    // caller whether the delta shipped so it can retry (possibly on a
+    // healthier instance) when Telegram is flooded.
     let propagated = true
-    if (collection !== 'v5_blobmeta') {
+    if (!isOwnerBridged(ctx.user!.owner) && collection !== 'v5_blobmeta') {
       try {
         const { propagateKvDeleteDelta } = await import('@/lib/v5/backup')
         propagated = await Promise.race([

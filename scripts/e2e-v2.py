@@ -15,8 +15,11 @@ Covers the V2 checklist's critical paths:
   6. Buckets: create private bucket → upload → 403 public → signed link 200.
   7. File upload timing (90KB ≤ 3s budget on a clean mock).
   8. Read-after-write / read-after-delete consistency.
+  9. Legacy v5 KV surface rides the V8 engine (v5-delta channel retired);
+     with E2E_MOCK_URL set, asserts the whole run uploaded ZERO v5-delta docs.
 """
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -228,6 +231,35 @@ def main():
     dt = time.time() - t0
     check("90KB upload completes", s == 200 and r.get("ok"))
     check(f"90KB upload under 3s", dt < 3.0, f"{dt:.2f}s")
+
+    # ── 9. Legacy v5 KV surface rides the V8 engine (v5-delta retired) ────
+    #     The v5 REST contract must still WORK end-to-end, but every write
+    #     rides the V8 Fusion engine — no v5-delta Telegram documents.
+    v5_email = f"e2e5-{stamp}@example.com"
+    s, r = req("POST", "/api/v5/accounts", {"name": "E2E V5", "email": v5_email, "password": "password-v5"})
+    check("v5 account registered", s == 201 and r.get("ok") and (r.get("data") or {}).get("apiKey"), f"status={s}")
+    v5_key = (r.get("data") or {}).get("apiKey", "")
+
+    s, r = req("PUT", "/api/v5/kv/e2ebridge", {"value": {"n": 1}, "collection": "default"}, key=v5_key)
+    check("v5 kv PUT works through the bridge", s == 200 and r.get("ok") and (r.get("data") or {}).get("committed"), f"status={s}")
+    s, r = req("GET", "/api/v5/kv/e2ebridge?collection=default", key=v5_key)
+    check("v5 kv GET returns the value", s == 200 and (r.get("data") or {}).get("value") == {"n": 1}, f"status={s}")
+    s, r = req("POST", "/api/v5/kv/batch", {"items": [{"key": f"v5b{i}", "value": i} for i in range(3)], "collection": "v5batch"}, key=v5_key)
+    check("v5 kv batch works through the bridge", s == 200 and r.get("ok") and (r.get("data") or {}).get("count") == 3, f"status={s}")
+    s, r = req("GET", "/api/v5/kv?collection=v5batch&limit=10", key=v5_key)
+    v5_items = (r.get("data") or {}).get("items", [])
+    check("v5 kv list sees bridged rows", s == 200 and len(v5_items) == 3, f"items={len(v5_items)}")
+    s, r = req("DELETE", "/api/v5/kv/e2ebridge?collection=default", key=v5_key)
+    check("v5 kv DELETE works through the bridge", s == 200 and r.get("ok") and (r.get("data") or {}).get("deleted"), f"status={s}")
+    s, r = req("GET", "/api/v5/kv/e2ebridge?collection=default", key=v5_key)
+    check("v5 deleted key 404s", s == 404, f"status={s}")
+
+    # The mock-census assertion (only when running against the local rig).
+    mock_url = os.environ.get("E2E_MOCK_URL", "")
+    if mock_url:
+        census = json.loads(urllib.request.urlopen(f"{mock_url}/__stats", timeout=15).read()).get("documentsCensus", [])
+        deltas = [d for d in census if "v5-delta" in (d.get("fileName") or "").lower() or "ONYXBASE_V5_DELTA" in (d.get("caption") or "")]
+        check("ZERO v5-delta documents uploaded (whole e2e run)", len(deltas) == 0, f"docs={len(census)} deltas={len(deltas)}")
 
     print(f"\n== {PASS} passed, {FAIL} failed ==")
     if FAILURES:

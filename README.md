@@ -77,6 +77,13 @@ any sidecar. Full details: [docs/v8-fusion.md](docs/v8-fusion.md).
   depth + complexity guards).
 - **Storage buckets**: public/private bucket policies over the file store
   (`/api/v1/buckets`), with signed download links for private objects.
+- **One engine, every surface — the v5-delta channel is retired**: the legacy
+  `/api/v5/kv` REST contract now rides the SAME V8 Fusion engine (each v5
+  owner maps onto an engine account — V4-migrated users reuse their real
+  account, service/v5-only owners get isolated bridge accounts; their legacy
+  rows are imported once with a durable marker). API writes upload V8 shard
+  files — **no more `v5-delta-*.json.gz` documents in the Telegram chat**.
+  The SQLite path remains only as a fail-safe when the engine is unavailable.
 - **Multi-account switching**: an account ring with instant one-tap switching,
   add-account (API key or email+password) without signing out, and per-account
   session isolation.

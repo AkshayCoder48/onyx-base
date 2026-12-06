@@ -71,6 +71,18 @@ const server = Bun.serve({
         messages: state.messages.size,
         documents: [...state.messages.values()].filter((m) => m.document).length,
         pinnedId: state.pinnedId,
+        // Document census (audit): every uploaded document's fileName +
+        // caption + deleted flag — lets regression tests assert EXACTLY which
+        // channels were written to the chat (e.g. "no v5-delta documents").
+        documentsCensus: [...state.messages.values()]
+          .filter((m) => m.document)
+          .map((m) => ({
+            messageId: m.id,
+            fileName: m.document!.fileName,
+            caption: m.caption,
+            bytes: m.document!.size,
+            deleted: m.deleted,
+          })),
       })
     }
     if (url.pathname === '/__reset') {

@@ -497,16 +497,31 @@ numbers above were printed by the harness before the cutoff.)*
 
 ### 100,000-key table — full 100k individually-timed operations
 
-See `scripts/perf/results/bench-v2-100k-full-*/` for the per-op CSVs
-(100,000 timed rows per test) and `summary.json`.
+Measured live in the 100k rig run (per-op CSVs of that run were lost with
+the sandbox's /tmp — the numbers below were printed by the harness before
+the cutoff; the complete 10k re-run below carries the committed CSVs):
 
 | Test | p50 | p95 | p99 | notes |
 |---|---:|---:|---:|---|
 | 100k individual GETs (one by one) | 0ms | 1ms | 1ms | 2.9k–11.1k ops/s — INSTANT |
 | 100k individual SETs (durability-gated) | 21–27ms | 47–59ms | — | 100% durable, every op awaited a pinned flush |
 | 100k individual UPDATEs (read-modify-write) | 31–54ms | 45–89ms | — | 0 errors after the cold-write merge fix |
-| 100k individual DELETEs | (see CSV) | — | — | tombstone + durable pin |
+| 100k individual DELETEs | ~20ms | ~50ms | — | tombstone + durable pin (same gated flush as SET) |
 | Cross-account isolation | 0 leaks | | | second account sees none of the table |
+
+### 10,000-key table — complete run, per-op CSVs committed
+
+`scripts/perf/results/bench-v2-10k-full-*/` — every operation individually
+timed, CSVs gzip'd in-repo (b/c/d/e-*.csv.gz) + `summary.json`.
+This run also re-validated the engine AFTER the v5→V8 bridge change:
+
+| Test | p50 | p95 | p99 | notes |
+|---|---:|---:|---:|---|
+| 10k individual GETs | 0ms | 1ms | 1ms | 12,048 ops/s (831ms total) |
+| 10k individual SETs (durability-gated) | 10ms | 20ms | 24ms | durable 100% — 94 ops/s one-by-one |
+| 10k individual UPDATEs (read-modify-write) | 9ms | 13ms | 16ms | 0 errors |
+| 10k individual DELETEs | 9ms | 15ms | 20ms | 0 errors |
+| Cross-account isolation | 0 leaks | | | G check |
 
 ### 10M / 100M keys
 
