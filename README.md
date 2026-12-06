@@ -44,16 +44,18 @@ and you can walk away with it at any time.
 ## Architecture
 
 Onyx Base is a Next.js application that uses Telegram as its durable storage
-layer (**V7 'Ignis' chat architecture — a Log-Structured Merge Tree ported
-from IgnisDB**: each account's records live in immutable sorted SSTable
-segment documents plus a tiny per-write sync doc (the Telegram WAL), so a
-durable `set` is ~0.5s at any account size, a 100,000-key collection imports
-in ~17s and cold-restores in ~1s via parallel downloads — while RAM stays
-fixed at 64–128MB per instance regardless of dataset size; Telegram is the
-unlimited disk, the LSM engines' byte-budgeted tiers are the only RAM) and a
-coalesced JSON file cache for the small per-account core. A Socket.io mini-service powers the
-real-time dashboard. Clients — browser, CLI, or any HTTP library — talk to a
-single REST surface.
+layer (**V8 'Fusion' architecture — collections as small text files**): each
+account's records live as one small gzipped JSON text document per collection
+(rewritten write-and-replace on change — a 100–300KB document upload is
+nearly instant, so a durable `set` costs one document upload + one index pin
+edit), the pinned index message carries a per-collection rev for cross-instance
+reconciliation, large collections shard by key-hash so a single-key change
+rewrites only its own shard, and warm reads are in-memory Map lookups while
+cold collections lazily download exactly their own files. A Telegram bot
+webhook (`/api/v8/telegram` — `/set /get /del /list /stats`) runs on the SAME
+engine as the website, and the dashboard's realtime is an ETag change-feed
+(`/api/v8/poll`) that converges every interface without any sidecar. Full
+details: [docs/v8-fusion.md](docs/v8-fusion.md).
 
 <div align="center">
 
@@ -98,7 +100,21 @@ download tokens are an AirBnB-style temporary code that expires by itself.
 ### API Key — `kv_live_…`
 
 Your master credential. The Bearer token used by the dashboard, the `onyx` CLI,
-and every REST call. Grants full read/write access to everything you own.
+the Telegram bot webhook, and every REST client. Sign in to the dashboard
+with the key itself (**Sign in → API key**) — no recovery round trip. Admins
+sign in the same way with their `onyxbase_…` key: set `BOOTSTRAP_ADMIN_KEY`
+in the deployment env (this is also the admin-credential recovery path — see
+[docs/v8-fusion.md](docs/v8-fusion.md)) and paste it in the API-key sign-in
+field. Multiple accounts stay signed in simultaneously and switch instantly
+from the top-right account menu.
+
+### Telegram bot — same engine as the website
+
+Register the webhook with `node scripts/set-telegram-webhook.mjs`, then talk
+to your database from any chat with the bot: `/auth <API key>` binds the
+chat, and `/set <collection> <key> <value>`, `/get`, `/del`, `/list`,
+`/collections`, `/stats`, `/files` run on the exact same V8 Fusion engine as
+the website — changes appear in both directions immediately.
 
 | Property | Value |
 |:---|:---|

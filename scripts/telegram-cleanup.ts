@@ -13,6 +13,8 @@
  * This does NOT touch TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in .env —
  * the chat itself stays configured, only its contents are wiped.
  */
+export {}
+
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN!
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID!
 const API = `https://api.telegram.org/bot${BOT_TOKEN}`

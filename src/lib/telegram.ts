@@ -543,6 +543,44 @@ export async function editKvMessage(
   }
 }
 
+// ─── V8 Telegram bot (webhook command replies) ───────────────────────────────
+
+/**
+ * Send a plain-text bot reply (the V8 webhook command interface — /api/v8/telegram).
+ * Marks messages as replies to the triggering command when possible.
+ */
+export async function sendBotText(
+  chatId: string,
+  text: string,
+  replyToMessageId?: number,
+  botTokenOverride?: string,
+  botApiBaseUrlOverride?: string,
+): Promise<boolean> {
+  if (!isTelegramConfigured(chatId, botTokenOverride)) return false
+  try {
+    const body: Record<string, unknown> = {
+      chat_id: chatId,
+      text: text.slice(0, 4000),
+      disable_web_page_preview: true,
+    }
+    if (replyToMessageId) body.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true }
+    const res = await fetchWithTimeout(`${resolveApiBase(botTokenOverride, botApiBaseUrlOverride)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = (await res.json()) as { ok: boolean; description?: string }
+    if (!data.ok) {
+      console.error('[telegram] sendBotText failed:', data.description)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.error('[telegram] sendBotText error:', err)
+    return false
+  }
+}
+
 /** Delete a backup message (used when a key is deleted). */
 export async function deleteKvMessage(messageId: number, chatIdOverride?: string, botTokenOverride?: string, botApiBaseUrlOverride?: string): Promise<boolean> {
   const chatId = chatIdOverride ?? ENV_CHAT_ID
@@ -881,9 +919,9 @@ export async function sendAndPinFullState(
 /** Marker for the V4 pinned account index. */
 const ACCOUNT_INDEX_MARKER = 'CLOUDKV_ACCOUNT_INDEX_V4'
 
-/** Accept every account-index wire version (V4 legacy, legacy V6, V7 Ignis). */
+/** Accept every account-index wire version (V4 legacy, legacy V6, V7 Ignis, V8 Fusion). */
 function isIndexVersion(v: unknown): boolean {
-  return v === 4 || v === 6 || v === 7
+  return v === 4 || v === 6 || v === 7 || v === 8
 }
 
 /** Marker for the legacy V6 pinned account index (inline mode). */
@@ -896,6 +934,12 @@ const ACCOUNT_INDEX_DOC_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_DOC_V6'
 export const V7_SEGMENT_MARKER = 'CLOUDKV_V7_IGNIS_SEGMENT'
 /** Caption marker for the V7 'Ignis' sync document (core + ops + segment refs). */
 export const V7_SYNC_DOC_MARKER = 'CLOUDKV_V7_IGNIS_SYNCDOC'
+
+// ─── V8 'Fusion': collection text files + index pin ────────────────────────
+/** Caption marker for a V8 Fusion collection file (gzipped JSON text shard). */
+export const V8_COLLECTION_MARKER = 'CLOUDKV_V8_FUSION_COLLECTION'
+/** Caption marker for a V8 Fusion core document (identity manifest). */
+export const V8_CORE_MARKER = 'CLOUDKV_V8_FUSION_CORE'
 
 /**
  * Inline budget for the pinned index text. Telegram text messages cap hard
@@ -1050,8 +1094,8 @@ export interface AccountEntryV7 {
   }
 }
 
-/** Any index entry shape (V4 legacy, legacy V6, V7 Ignis). */
-export type AccountEntry = AccountIndexEntry | AccountEntryV6 | AccountEntryV7
+/** Any index entry shape (V4 legacy, legacy V6, V7 Ignis, V8 Fusion). */
+export type AccountEntry = AccountIndexEntry | AccountEntryV6 | AccountEntryV7 | AccountEntryV8
 
 /** Runtime guard for the V7 entry shape. */
 export function isV7Entry(e: unknown): e is AccountEntryV7 {
@@ -1064,11 +1108,84 @@ export function isV7Entry(e: unknown): e is AccountEntryV7 {
   )
 }
 
-/** Shape of the pinned account index (V4, legacy V6 and V7 Ignis wire-compatible). */
+// ─── V8 'Fusion': collections as small text files + per-collection revs ────
+//
+// V7 'Ignis' was an LSM-Tree over immutable binary segments with a sync-doc
+// WAL. V8 'Fusion' is deliberately simpler and faster for real traffic:
+// EVERY collection is a small, plain TEXT file (gzipped JSON) that is
+// rewritten write-and-replace; the pinned index carries a per-collection rev
+// (highest Telegram message_id of that collection's files) so instances
+// reconcile by rev, and collections larger than the shard target are split
+// into deterministic key-hash shards so a single-key change rewrites only
+// its shard. Telegram never edits a document, so "replace" = upload the new
+// version (nearly instant for 100-300KB files), then repoint the index —
+// atomic, no torn writes, no compaction, no chain-walking.
+
+/** One durable collection shard file (a gzipped JSON text document). */
+export interface V8ShardRef {
+  /** Shard index within the collection's current shard split. */
+  i: number
+  fileId: string
+  messageId: number
+  bytes: number
+  /** Live record count in this shard. */
+  count: number
+}
+
+/** The index pin's durable pointer for one collection. */
+export interface V8CollectionRef {
+  /** Highest Telegram message_id among this collection's shard files — the
+   * rev that other instances compare against (write-and-replace ordering). */
+  rev: number
+  /** Total live keys in the collection. */
+  count: number
+  /** Serialized raw (uncompressed) bytes of the collection. */
+  bytes: number
+  /** Current shard split (≥ 1). */
+  shards: V8ShardRef[]
+  /** Earliest record createdAt (UI display). */
+  created?: string
+  updatedAt: string
+}
+
+/** V8 'Fusion' index entry for one account. */
+export interface AccountEntryV8 {
+  userId: string
+  format: 8
+  /** Highest Telegram message_id among this account's docs (core + shards). */
+  messageId: number
+  /** The account's core (identity) document — an AccountManifest with records: []. */
+  core: { fileId: string; messageId: number; sha: string; bytes: number }
+  /** Collection name → durable ref. The `system/indexes.json` of V8 Fusion. */
+  collections: Record<string, V8CollectionRef>
+  /** Collections deleted since the previous entry — resurrection guards for
+   * stale instances (a remote missing a collection we hold mirrors the drop). */
+  drops?: string[]
+  bytes: number
+  recordCount: number
+  updatedAt: string
+  /** Fusion shape (admin display). */
+  fusion: { shardCount: number; collectionCount: number }
+}
+
+/** Runtime guard for the V8 entry shape. */
+export function isV8Entry(e: unknown): e is AccountEntryV8 {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { format?: unknown }).format === 8 &&
+    typeof (e as { messageId?: unknown }).messageId === 'number' &&
+    typeof (e as { core?: unknown }).core === 'object' &&
+    (e as { core?: unknown }).core !== null &&
+    typeof (e as { collections?: unknown }).collections === 'object'
+  )
+}
+
+/** Shape of the pinned account index (V4, legacy V6, V7 Ignis and V8 Fusion wire-compatible). */
 export interface AccountIndex {
   cloudkv: true
   kind: 'account-index'
-  version: 4 | 6 | 7
+  version: 4 | 6 | 7 | 8
   exportedAt: string
   /**
    * V6 ref mode only: when the inline JSON would pass the 4096-char pin

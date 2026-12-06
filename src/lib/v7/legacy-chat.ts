@@ -778,7 +778,7 @@ export async function syncLegacyV6Account(
       if (!local) return null
       let merged = local
       if (entry) {
-        const v4 = await fetchAccountManifest(entry.fileId)
+        const v4 = await fetchAccountManifest((entry as { fileId: string }).fileId)
         if (!v4) continue // durable base unreadable — never clobber
         merged = mergeAccountManifests(local, v4, a.tombstoneTtlMs)
       }

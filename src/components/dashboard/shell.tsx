@@ -148,9 +148,11 @@ function ConnectionChip({ connected }: { connected: boolean }) {
   )
 }
 
-/* ── User chip + dropdown (session, admin toggle, settings, sign out) ── */
+/* ── User chip + dropdown (session, account switcher, admin toggle, settings, sign out) ── */
 function UserChip() {
   const user = useOnyxBase((s) => s.user)
+  const accounts = useOnyxBase((s) => s.accounts)
+  const switchAccount = useOnyxBase((s) => s.switchAccount)
   const setView = useOnyxBase((s) => s.setView)
   const setSettingsTab = useOnyxBase((s) => s.setSettingsTab)
   const clearSession = useOnyxBase((s) => s.clearSession)
@@ -171,6 +173,8 @@ function UserChip() {
     .join('')
     .toUpperCase()
 
+  const others = accounts.filter((a) => a.userId !== user?.userId)
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -184,6 +188,11 @@ function UserChip() {
           <span className="hidden max-w-32 truncate text-[12px] sm:block">
             {user?.name ?? user?.userId ?? 'developer'}
           </span>
+          {others.length > 0 && (
+            <span className="hidden rounded-[4px] border border-zinc-700 bg-zinc-800/60 px-1 font-mono text-[9px] text-zinc-400 sm:block">
+              +{others.length}
+            </span>
+          )}
           <ChevronDown className="size-3 text-zinc-500" />
         </button>
       </DropdownMenuTrigger>
@@ -195,6 +204,33 @@ function UserChip() {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-zinc-800" />
+        {/* Multi-account instant switcher — every signed-in account, one tap. */}
+        {others.length > 0 && (
+          <>
+            <DropdownMenuLabel className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              Switch account
+            </DropdownMenuLabel>
+            {others.map((a) => (
+              <DropdownMenuItem
+                key={a.userId}
+                onSelect={() => {
+                  switchAccount(a.userId)
+                  toast.success(`Switched to ${a.userId}`)
+                }}
+                className="gap-2 text-zinc-300 focus:bg-zinc-800/60 focus:text-zinc-50"
+              >
+                <span className="grid size-5 shrink-0 place-items-center rounded-[4px] border border-zinc-700 bg-zinc-800/60 font-mono text-[9px] text-zinc-400">
+                  {(a.user?.name ?? a.userId).slice(0, 2).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px]">{a.user?.name ?? a.userId}</span>
+                  <span className="block truncate font-mono text-[10px] text-zinc-600">{a.userId}</span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator className="bg-zinc-800" />
+          </>
+        )}
         <DropdownMenuItem
           onSelect={() => {
             setSettingsTab('general')

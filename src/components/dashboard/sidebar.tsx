@@ -213,7 +213,7 @@ export function Sidebar() {
       <NavBody />
       <div className="shrink-0 border-t border-zinc-800 px-4 py-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-600">
-          v7 · lsm engine
+          v8 · fusion engine
         </span>
       </div>
     </aside>
@@ -244,7 +244,7 @@ export function NavSheet({ open, onOpenChange }: { open: boolean; onOpenChange: 
         <NavBody onNavigate={() => onOpenChange(false)} />
         <div className="shrink-0 border-t border-zinc-800 px-4 py-2">
           <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-600">
-            v7 · lsm engine
+            v8 · fusion engine
           </span>
         </div>
       </SheetContent>

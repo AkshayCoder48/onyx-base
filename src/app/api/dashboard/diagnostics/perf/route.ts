@@ -1,6 +1,7 @@
 import { withApiHandler } from '@/lib/with-api-handler'
 import { perfSnapshot } from '@/lib/perf'
 import { v7ChatStats } from '@/lib/v7/chat'
+import { v8SyncStats } from '@/lib/v8/sync'
 
 export const runtime = 'nodejs'
 
@@ -31,6 +32,7 @@ export const GET = withApiHandler({
     return ctx.ok({
       ...snap,
       v7: v7ChatStats(),
+      v8: v8SyncStats(),
       note: 'Per warm serverless instance. Rolling 256-sample reservoir per metric.',
     })
   },

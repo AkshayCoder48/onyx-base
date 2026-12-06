@@ -526,6 +526,8 @@ export function LoginScreen() {
                           <p className="text-[11px] text-muted-foreground/70 leading-relaxed">
                             Paste the key you got from a previous sign-up or from{' '}
                             <code className="font-mono text-primary">onyx login</code> in the terminal.
+                            Admin keys (<code className="font-mono text-primary">onyxbase_…</code>) sign in here too —
+                            that is also the admin recovery path when you set <code className="font-mono">BOOTSTRAP_ADMIN_KEY</code>.
                             Lost it? Switch to <strong>Email + password</strong> above, or open the recovery box below.
                           </p>
                         </form>

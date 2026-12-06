@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { ok, fail } from '@/lib/auth'
+import { ok, fail, authenticate } from '@/lib/auth'
 import {
   findUserByCredentialsWithRehydrate,
   findUserByEmail,
@@ -37,23 +37,20 @@ function rateLimited(ip: string): boolean {
 /**
  * POST /api/auth/login
  * Body: { "email": "me@example.com", "password": "secret" }
+ *    or: { "apiKey": "kv_live_…" | "onyxbase_…" }
  *
- * Email + password recovery login. When a user has LOST their API key, they
- * can sign back in with the email + password they registered with to retrieve
- * a working key.
- *
- * Flow:
- *   1. Look up the user by email + verify the scrypt password hash.
- *   2. Best-effort rehydrate the user's keys from their own Telegram chat.
- *   3. Return the most recent non-revoked API key + identity + counts so the
- *      dashboard can enter directly (same response shape as /api/auth/verify).
+ * Two sign-in modes:
+ *   1. API key — direct authentication with a kv_live_* key (or an
+ *      onyxbase_* admin key). The key IS the credential, so this never
+ *      needs a recovery round trip; it is also the admin recovery path
+ *      (set BOOTSTRAP_ADMIN_KEY in the deployment env, then sign in here).
+ *   2. Email + password recovery login for users who lost their key.
  *
  * Security:
- *   - Rate-limited per IP (10/min).
- *   - Returns the same generic error for "no such email" and "wrong password"
- *     so an attacker can't enumerate which emails are registered.
- *   - The password is NEVER used for API operations — all KV ops still
- *     require the returned API key. The password only unlocks key recovery.
+ *   - Rate-limited per IP (10/min) for the password path; the API-key path
+ *     authenticates the same way every other Bearer request does.
+ *   - Password mode returns the same generic error for "no such email" and
+ *     "wrong password" so an attacker can't enumerate registered emails.
  */
 export async function POST(req: NextRequest) {
   const ip =
@@ -66,12 +63,51 @@ export async function POST(req: NextRequest) {
 
   let email: string | undefined
   let password: string | undefined
+  let apiKeyInput: string | undefined
   try {
     const body = await req.json()
     email = typeof body.email === 'string' ? body.email.trim() : undefined
     password = typeof body.password === 'string' ? body.password : undefined
+    apiKeyInput = typeof body.apiKey === 'string' ? body.apiKey.trim() : undefined
   } catch {
     /* fall through */
+  }
+
+  // ── API-key sign-in (instant — no recovery round trip) ──────────────────
+  if (apiKeyInput && !email) {
+    try {
+      const authed = await authenticate(`Bearer ${apiKeyInput}`)
+      if (!authed) throw new Error('key rejected')
+      const keys = listApiKeys(authed.dbUserId).filter((k) => !k.revoked)
+      await logAction(
+        authed,
+        'login',
+        undefined,
+        'dashboard session started via API key',
+        'dashboard',
+      )
+      const isAdmin = apiKeyInput.startsWith('onyxbase_')
+      return ok({
+        userId: authed.userId,
+        apiKey: apiKeyInput,
+        apiKeyName: (keys[0] ?? { name: isAdmin ? 'Admin key' : 'API key' }).name,
+        name: isAdmin ? 'Administrator' : (keys[0]?.name ?? 'Developer'),
+        email: null,
+        plan: isAdmin ? 'admin' : 'unlimited',
+        createdAt: new Date().toISOString(),
+        counts: {
+          records: countRecords(authed.dbUserId),
+          collections: countCollections(authed.dbUserId),
+          apiKeys: isAdmin ? 0 : keys.length,
+          logs: countLogs(authed.dbUserId),
+        },
+        isAdmin,
+        message: 'Signed in with an API key.',
+      })
+    } catch (err) {
+      console.error('[auth/login] apiKey sign-in failed:', err)
+      return fail('Invalid API key.', 401)
+    }
   }
 
   if (!email) {
@@ -147,6 +183,7 @@ export async function POST(req: NextRequest) {
     email: user.email,
     plan: user.plan,
     createdAt: user.createdAt,
+    isAdmin: false,
     counts: {
       records: countRecords(user.id),
       collections: countCollections(user.id),

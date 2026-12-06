@@ -83,27 +83,27 @@ export const GET = withPublicApiHandler('health.check', async (req: NextRequest,
     }
   }
 
-  // 4. Realtime (socket.io mini-service on port 3003).
-  let realtimeStatus: 'healthy' | 'degraded' | 'unhealthy' = 'unhealthy'
-  let realtimeDetail = ''
+  // 4. Realtime (V8 Fusion change-feed).
+  //
+  // V8 realtime is serverless-native: the dashboard polls /api/v8/poll with
+  // ETag/304 revalidation (no sidecar required, works on every deployment
+  // target — this endpoint itself IS the realtime surface). The socket.io
+  // mini-service remains an OPTIONAL push accelerator for self-hosted
+  // deployments; its absence is no longer a degraded state.
+  let realtimeStatus: 'healthy' | 'degraded' | 'unhealthy' = 'healthy'
+  let realtimeDetail = 'V8 change-feed (ETag revalidation polling)'
   try {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 1500)
+    const timer = setTimeout(() => controller.abort(), 1200)
     const res = await fetch('http://localhost:3003/health', { signal: controller.signal }).catch(() => null)
     clearTimeout(timer)
     if (res && res.ok) {
-      realtimeStatus = 'healthy'
-      realtimeDetail = 'socket.io mini-service responding'
-    } else if (res) {
-      realtimeStatus = 'degraded'
-      realtimeDetail = `mini-service returned ${res.status}`
-    } else {
-      realtimeStatus = 'degraded'
-      realtimeDetail = 'mini-service not responding (realtime disabled)'
+      realtimeDetail = 'change-feed + socket.io push mini-service'
     }
+    // Mini-service not responding is FINE — polling covers realtime on every
+    // platform. Never report degraded for an optional sidecar.
   } catch {
-    realtimeStatus = 'degraded'
-    realtimeDetail = 'mini-service unreachable (realtime disabled, app still works)'
+    /* optional sidecar — ignore */
   }
 
   const components = {
