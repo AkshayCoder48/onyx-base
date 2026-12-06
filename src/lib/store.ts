@@ -25,6 +25,8 @@ export type ViewKey =
   | 'storage'
   | 'storage-usage'
   | 'api-keys'
+  | 'share-tokens'
+  | 'webhooks'
   | 'docs'
   | 'playground'
   | 'analytics'

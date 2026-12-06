@@ -2,35 +2,37 @@ import { NextRequest } from 'next/server'
 import { fail, ok, coerceValue, detectValueType } from '@/lib/auth'
 import {
   resolveShareToken,
+  shareTargetFor,
   findRecord,
+  findRecordAsync,
   upsertRecord,
   addLog,
   resolveChatId,
   resolveBotToken,
+  resolveBotApiBaseUrl,
   findUserByDbId,
 } from '@/lib/data-store'
+import { isRecordExpired } from '@/lib/kv'
+import { fireWebhook } from '@/lib/db-features'
 
 export const runtime = 'nodejs'
+export const maxDuration = 30
 
 /**
- * POST /v1/write/[token]
+ * POST /v1/write/[token] — V3 public write endpoint.
  *
- * PUBLIC, unauthenticated write endpoint for public HTML (public counters,
- * guestbooks, leaderboards, "I visited" buttons, etc.).
+ * PUBLIC, unauthenticated write surface for public HTML (counters,
+ * guestbooks, leaderboards). The token is hash-resolved, scope-aware
+ * (?key= for collection/account-scoped tokens) and permission-checked per op:
  *
- * The token is a scoped, revocable write token bound to ONE (collection, key).
- * Supports three ops (each must be in the token's allowedOps):
+ *   { "op": "set",    "value": "hello" }   — write|update (creates data)
+ *   { "op": "incr",   "amount": 1 }        — write|update (clamped)
+ *   { "op": "append", "value": "line\n" }  — write|update (length-capped)
+ *   { "op": "del" }                        — delete permission
  *
- *   { "op": "set",     "value": "hello" }          — overwrite the value
- *   { "op": "incr",    "amount": 1 }                — numeric increment (clamped to incrMin/incrMax)
- *   { "op": "append",  "value": "line\n" }          — append to a string value
- *
- * Rate-limited per IP. Optionally time-limited (TTL). Optionally value-length
- * capped (maxValueLength) so a malicious visitor can't fill your Telegram
- * channel with megabytes of junk.
- *
- * The owner's master API key is NEVER exposed — the server performs the write
- * on the owner's behalf using their resolved Telegram config.
+ * Rate-limited per IP (per token), optionally TTL'd, optionally value-length
+ * capped. The owner's master API key is NEVER exposed — the write runs on the
+ * owner's behalf.
  */
 export async function POST(
   req: NextRequest,
@@ -51,30 +53,58 @@ export async function POST(
   }
 
   const op = typeof body.op === 'string' ? body.op : 'set'
-  if (op !== 'set' && op !== 'incr' && op !== 'append') {
-    return fail('`op` must be one of: set, incr, append.', 400)
+  if (op !== 'set' && op !== 'incr' && op !== 'append' && op !== 'del') {
+    return fail('`op` must be one of: set, incr, append, del.', 400)
   }
 
-  // ── Resolve + authorize the share token ──
-  const resolved = resolveShareToken(token, ip, 'write')
+  // ── Resolve + authorize the share token (delete needs the delete permission) ──
+  const needed = op === 'del' ? 'delete' : 'write'
+  const resolved = await resolveShareToken(token, ip, needed)
   if (!resolved.ok) {
     return fail(resolved.reason, resolved.status)
   }
   const rec = resolved.record
 
-  if (!rec.allowedOps.includes(op as 'set' | 'incr' | 'append')) {
+  if (op !== 'del' && !rec.allowedOps.includes(op as 'set' | 'incr' | 'append')) {
     return fail(`This token does not allow the "${op}" operation.`, 403)
   }
 
-  const collection = rec.collection
-  const key = rec.key
+  const target = shareTargetFor(rec, {
+    collection: req.nextUrl.searchParams.get('collection'),
+    key: (body.key as string) || req.nextUrl.searchParams.get('key'),
+  })
+  if ('error' in target) {
+    return fail(target.error, 400)
+  }
+  const { collection, key } = target
   const ownerDbId = rec.userId
   const chatId = resolveChatId(ownerDbId)
   const botToken = resolveBotToken(ownerDbId)
-  // Resolve the owner's public userId for the Telegram mirror payload.
+  const botApiBaseUrl = resolveBotApiBaseUrl(ownerDbId)
   const owner = findUserByDbId(ownerDbId)
   const publicUserId = owner?.userId ?? 'shared'
-  const existing = findRecord(ownerDbId, collection, key)
+  const existing =
+    (await findRecordAsync(ownerDbId, collection, key).catch(() => undefined)) ??
+    findRecord(ownerDbId, collection, key)
+
+  const user = { userId: publicUserId, dbUserId: ownerDbId, apiKeyId: 'share-token', apiKeyName: `share ${rec.tokenPrefix}…`, isAdmin: false }
+
+  // ── delete op ──
+  if (op === 'del') {
+    if (!existing || isRecordExpired(existing)) {
+      return fail('Key not found.', 404)
+    }
+    // Owner-scoped delete (tombstone + durable flush on its own gate).
+    const { deleteKey } = await import('@/lib/kv')
+    const r = await deleteKey(user, key, collection, 'share')
+    return ok({
+      op: 'del',
+      key,
+      collection,
+      deleted: true,
+      durable: r.durable,
+    })
+  }
 
   // ── Handle each op ──
   if (op === 'set') {
@@ -82,7 +112,6 @@ export async function POST(
     if (rawValue === undefined) {
       return fail('`value` is required for the "set" op.', 400)
     }
-    // Coerce: if it's already a JS value, use it; if it's a string, coerce.
     let value: unknown
     let valueType: string
     if (typeof rawValue === 'string') {
@@ -107,6 +136,7 @@ export async function POST(
       valueType,
       chatId,
       botToken,
+      botApiBaseUrl,
     })
     try {
       addLog({
@@ -120,6 +150,7 @@ export async function POST(
     } catch {
       /* best-effort */
     }
+    fireWebhook(user, 'record.set', { collection, key, via: 'share-token', ip })
     return ok({ op: 'set', key: record.key, value, type: valueType, collection })
   }
 
@@ -128,9 +159,8 @@ export async function POST(
     if (!Number.isFinite(amount)) {
       return fail('`amount` must be a finite number for the "incr" op.', 400)
     }
-    // Read current value (default 0 if missing or non-numeric).
     let current = 0
-    if (existing) {
+    if (existing && !isRecordExpired(existing)) {
       try {
         const parsed = JSON.parse(existing.value)
         if (typeof parsed === 'number' && Number.isFinite(parsed)) current = parsed
@@ -139,7 +169,6 @@ export async function POST(
       }
     }
     let next = current + amount
-    // Clamp to configured bounds.
     if (rec.incrMin !== null && next < rec.incrMin) next = rec.incrMin
     if (rec.incrMax !== null && next > rec.incrMax) next = rec.incrMax
     const serialized = JSON.stringify(next)
@@ -150,6 +179,7 @@ export async function POST(
       valueType: 'number',
       chatId,
       botToken,
+      botApiBaseUrl,
     })
     try {
       addLog({
@@ -163,6 +193,7 @@ export async function POST(
     } catch {
       /* best-effort */
     }
+    fireWebhook(user, 'record.set', { collection, key, via: 'share-token:incr', ip })
     return ok({ op: 'incr', key: record.key, value: next, previous: current, type: 'number', collection })
   }
 
@@ -172,13 +203,15 @@ export async function POST(
     return fail('`value` is required for the "append" op.', 400)
   }
   const chunkStr = typeof chunk === 'string' ? chunk : JSON.stringify(chunk)
-  const currentStr = existing ? (() => {
-    try {
-      return JSON.parse(existing.value)
-    } catch {
-      return existing.value
-    }
-  })() : ''
+  const currentStr = existing && !isRecordExpired(existing)
+    ? (() => {
+        try {
+          return JSON.parse(existing.value)
+        } catch {
+          return existing.value
+        }
+      })()
+    : ''
   const baseStr = typeof currentStr === 'string' ? currentStr : JSON.stringify(currentStr)
   const nextStr = baseStr + chunkStr
   const serialized = JSON.stringify(nextStr)
@@ -195,6 +228,7 @@ export async function POST(
     valueType: 'string',
     chatId,
     botToken,
+    botApiBaseUrl,
   })
   try {
     addLog({
@@ -208,5 +242,6 @@ export async function POST(
   } catch {
     /* best-effort */
   }
+  fireWebhook(user, 'record.set', { collection, key, via: 'share-token:append', ip })
   return ok({ op: 'append', key: record.key, value: nextStr, type: 'string', collection })
 }

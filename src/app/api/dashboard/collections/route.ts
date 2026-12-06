@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
-import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate } from '@/lib/data-store'
+import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate, isSystemCollection } from '@/lib/data-store'
 import { convergeAccountView } from '@/lib/kv'
 import { logAction } from '@/lib/kv'
 import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
 
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
   await convergeAccountView(user, { forceFresh })
-  const collections = listCollections(user.dbUserId)
+  const collections = listCollections(user.dbUserId).filter((c) => !isSystemCollection(c.name))
   return v7Ok({
     collections: collections.map((c) => ({
       id: c.name, // collections are derived; use name as id

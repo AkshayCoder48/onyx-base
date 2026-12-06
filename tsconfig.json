@@ -41,6 +41,7 @@
     "skills",
     "examples",
     "mini-services",
-    "scripts/perf"
+    "scripts/perf",
+    "scripts/*.ts"
   ]
 }

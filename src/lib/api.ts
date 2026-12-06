@@ -134,20 +134,28 @@ export interface FileView {
 
 export interface ShareTokenView {
   id: string
-  token: string
+  /** V3: prefix only (tokens are hashed at rest); legacy field kept for compat. */
+  token?: string
+  tokenPrefix?: string
+  scope?: 'key' | 'collection' | 'account'
   collection: string
   key: string
   mode: 'read' | 'write' | 'readwrite'
+  permissions?: Record<string, boolean>
   label: string | null
+  status?: 'active' | 'expired' | 'revoked'
   expiresAt: string | null
   rateLimitPerMin: number | null
   allowedOps: ('set' | 'incr' | 'append')[]
   maxValueLength: number | null
   incrMin: number | null
   incrMax: number | null
+  ipAllowlist?: string[] | null
   createdAt: string
   lastUsedAt: string | null
+  useCount?: number
   revoked: boolean
+  revokedAt?: string | null
   readUrl: string
   writeUrl: string
 }

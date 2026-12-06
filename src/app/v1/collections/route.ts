@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
-import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate } from '@/lib/data-store'
+import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate, isSystemCollection } from '@/lib/data-store'
 import { convergeAccountView, logAction } from '@/lib/kv'
 import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
 import { perfLatency, perfStart } from '@/lib/perf'
@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
 
   p.span('op')
   await convergeAccountView(user)
-  const collections = listCollections(user.dbUserId)
+  const collections = listCollections(user.dbUserId).filter((c) => !isSystemCollection(c.name))
   p.end('op')
   return done(ok({
     collections: collections.map((c) => ({

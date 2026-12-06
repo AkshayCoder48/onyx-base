@@ -42,6 +42,10 @@ export interface SetOptions {
   raw?: string
   /** Already-typed JSON value. */
   json?: unknown
+  /** V3: minutes until the key expires (lazy expiry on read + sweep). */
+  ttlMinutes?: number | null
+  /** V3: searchable tags. */
+  tags?: string[] | null
 }
 
 export interface RecordView {
@@ -51,6 +55,10 @@ export interface RecordView {
   collection: string
   updatedAt: string
   createdAt: string
+  /** V3: key TTL (null = never expires). */
+  expiresAt?: string | null
+  /** V3: searchable tags. */
+  tags?: string[] | null
   /** True when the write was confirmed in the durable Telegram mirror before
    * responding. Only set on setKey results. */
   durable?: boolean
@@ -63,6 +71,8 @@ function toView(r: {
   collection: string
   updatedAt: string
   createdAt: string
+  expiresAt?: string | null
+  tags?: string[] | null
   valueRef?: { fileId: string; messageId: number; bytes: number } | null
 }): RecordView {
   // Large-value refs resolve only on single-key GET (getKey). List/export
@@ -76,6 +86,8 @@ function toView(r: {
       collection: r.collection,
       updatedAt: r.updatedAt,
       createdAt: r.createdAt,
+      expiresAt: r.expiresAt ?? null,
+      tags: r.tags ?? null,
     }
   }
   let parsed: unknown = r.value
@@ -91,6 +103,8 @@ function toView(r: {
     collection: r.collection,
     updatedAt: r.updatedAt,
     createdAt: r.createdAt,
+    expiresAt: r.expiresAt ?? null,
+    tags: r.tags ?? null,
   }
 }
 
@@ -136,6 +150,13 @@ export async function setKey(
     chatId,
     botToken,
     botApiBaseUrl,
+    // undefined = preserve existing TTL/tags on update; a new record gets
+    // null (never expires, untagged) unless explicitly provided here.
+    expiresAt:
+      opts.ttlMinutes && opts.ttlMinutes > 0
+        ? new Date(Date.now() + opts.ttlMinutes * 60_000).toISOString()
+        : undefined,
+    tags: opts.tags && opts.tags.length > 0 ? opts.tags : undefined,
   })
 
   // Durability gate: offload large values, then await the merged manifest
@@ -174,6 +195,18 @@ export async function setKey(
 
   await logAction(user, 'set', record.key, `collection=${collectionName}`, opts.source)
   notifyRealtime({ userId: user.userId, event: 'set', collection: collectionName, key: record.key })
+  // V3: event webhook (fire-and-forget, HMAC-signed).
+  try {
+    const { fireWebhook } = await import('@/lib/db-features')
+    fireWebhook(user, 'record.set', {
+      collection: collectionName,
+      key: record.key,
+      durable,
+      source: opts.source ?? 'api',
+    })
+  } catch {
+    /* webhooks are best-effort */
+  }
   // Echo the ORIGINAL value (the stored record may now hold only a
   // large-value ref + '' — toView(record) would return a placeholder).
   return {
@@ -182,6 +215,8 @@ export async function setKey(
     valueType,
     collection: record.collection,
     updatedAt: record.updatedAt,
+    expiresAt: record.expiresAt ?? null,
+    tags: record.tags ?? null,
     createdAt: record.createdAt,
     durable,
     syncMs,
@@ -198,6 +233,8 @@ export async function getKey(
 ): Promise<RecordView | null> {
   const rec = await findRecordAsync(user.dbUserId, collection, key)
   if (!rec) return null
+  // V3 lazy TTL: an expired key reads as missing (the sweep removes it).
+  if (expired(rec)) return null
   await logAction(user, 'get', key, `collection=${collection}`, 'api')
   if (rec.valueRef?.fileId) {
     try {
@@ -620,18 +657,38 @@ export async function deleteKey(
   }
   await logAction(user, 'delete', key, `collection=${collection}`, source)
   notifyRealtime({ userId: user.userId, event: 'delete', collection, key })
+  // V3: event webhook (fire-and-forget, HMAC-signed).
+  try {
+    const { fireWebhook } = await import('@/lib/db-features')
+    fireWebhook(user, 'record.delete', { collection, key, durable, source })
+  } catch {
+    /* webhooks are best-effort */
+  }
   return { removed: true, durable }
 }
 
 /** List all keys for a collection (or every collection when collection=undefined).
  * V7 'Ignis': ensures cold segments are loaded (bounded parallel downloads)
  * before the k-way merge. */
+/** Lazy TTL check — expired records read as missing immediately; the
+ * physical removal happens on sweep (bot /sweep, /api/v1/maintenance/sweep). */
+function expired(r: { expiresAt?: string | null }): boolean {
+  if (!r.expiresAt) return false
+  const t = Date.parse(r.expiresAt)
+  return Number.isFinite(t) && t < Date.now()
+}
+
+/** V3 lazy TTL expiry — also exported for other read paths. */
+export function isRecordExpired(r: { expiresAt?: string | null }): boolean {
+  return expired(r)
+}
+
 export async function listKeys(
   user: AuthenticatedUser,
   collection?: string,
 ): Promise<RecordView[]> {
   const records = await listRecordsAsync(user.dbUserId, collection)
-  return records.map(toView)
+  return records.filter((r) => !expired(r)).map(toView)
 }
 
 /**

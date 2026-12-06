@@ -10,6 +10,8 @@ import { KeysView } from './keys'
 import { CloudStorageView } from './storage'
 import { UsageView } from './storage-usage'
 import { ApiKeysView } from './api-keys'
+import { ShareTokensView } from './share-tokens'
+import { WebhooksView } from './webhooks'
 import { LogsView } from './logs'
 import { AnalyticsView } from './analytics'
 import { PlaygroundView } from './playground'
@@ -117,6 +119,8 @@ export function DashboardShell() {
                 {view === 'storage' && <CloudStorageView />}
                 {view === 'storage-usage' && <UsageView />}
                 {view === 'api-keys' && <ApiKeysView />}
+                {view === 'share-tokens' && <ShareTokensView />}
+                {view === 'webhooks' && <WebhooksView />}
                 {view === 'docs' && <DocsView />}
                 {view === 'playground' && <PlaygroundView />}
                 {view === 'analytics' && <AnalyticsView />}

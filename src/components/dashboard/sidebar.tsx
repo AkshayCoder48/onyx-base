@@ -9,6 +9,8 @@ import {
   HardDrive,
   Gauge,
   KeySquare,
+  Share2,
+  Webhook,
   BookOpen,
   TerminalSquare,
   BarChart3,
@@ -70,6 +72,8 @@ export const NAV_GROUPS: NavGroup[] = [
     group: 'Developer',
     items: [
       { key: 'api-keys', label: 'API Keys', icon: KeySquare },
+      { key: 'share-tokens', label: 'Share Tokens', icon: Share2 },
+      { key: 'webhooks', label: 'Webhooks', icon: Webhook },
       { key: 'docs', label: 'API Docs', icon: BookOpen },
       { key: 'playground', label: 'API Explorer', icon: TerminalSquare },
     ],

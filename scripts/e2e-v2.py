@@ -261,6 +261,143 @@ def main():
         deltas = [d for d in census if "v5-delta" in (d.get("fileName") or "").lower() or "ONYXBASE_V5_DELTA" in (d.get("caption") or "")]
         check("ZERO v5-delta documents uploaded (whole e2e run)", len(deltas) == 0, f"docs={len(census)} deltas={len(deltas)}")
 
+    # ── 10. V3: share tokens complete lifecycle (the rebuilt system) ──────
+    s, r = req("POST", "/api/dashboard/share-tokens", {"scope": "key", "collection": "default",
+               "key": "e2e_public", "permissions": {"read": True, "write": True, "delete": True},
+               "label": "E2E token", "ttlMinutes": 0, "rateLimitPerMin": 60}, key=key_a)
+    st = (r.get("shareToken") or {})
+    tok = r.get("token") or ""
+    check("v3 share token created (plaintext returned once)", s == 200 and st.get("tokenPrefix", "").startswith("st_") and tok.startswith("st_"), f"prefix={st.get('tokenPrefix')}")
+    check("v3 token stored hashed (no plaintext in view)", "token" not in st or not st.get("token"))
+
+    s, r = req("GET", f"/v1/share/{tok}")
+    check("public read via token (key missing → null)", s == 200 and r.get("value") is None)
+    s, r = req("POST", "/v1/set", {"key": "e2e_public", "value": "public-data", "collection": "default"}, key=key_a)
+    s, r = req("GET", f"/v1/share/{tok}")
+    check("public read via token sees the value", s == 200 and r.get("value") == "public-data")
+    s, r = req("POST", f"/v1/write/{tok}", {"op": "set", "value": "from-public"})
+    check("public write via token (set)", s == 200 and r.get("ok"))
+    s, r = req("POST", f"/v1/write/{tok}", {"op": "incr", "amount": 5})
+    check("public write via token (incr on string → 5)", s == 200 and r.get("value") == 5)
+    s, r = req("POST", f"/v1/write/{tok}", {"op": "del"})
+    check("public delete via token (del op, delete permission)", s == 200 and r.get("deleted"), f"status={s}")
+    s, r = req("GET", f"/v1/share/{tok}")
+    check("value gone after public del", s == 200 and r.get("value") is None)
+
+    # collection-scoped token with ?key=
+    s, r = req("POST", "/api/dashboard/share-tokens", {"scope": "collection", "collection": "e2e_shared",
+               "permissions": {"read": True, "write": True}}, key=key_a)
+    ctok = r.get("token") or ""
+    check("collection-scoped token created", s == 200 and ctok)
+    s, r = req("POST", f"/v1/write/{ctok}?key=multi1", {"op": "set", "value": "m1"})
+    check("collection-scoped write (?key=)", s == 200 and r.get("ok"))
+    s, r = req("POST", f"/v1/write/{ctok}?key=multi2", {"op": "set", "value": "m2"})
+    check("collection-scoped write second key", s == 200)
+    s, r = req("GET", f"/v1/share/{ctok}?key=multi1")
+    check("collection-scoped read (?key=)", s == 200 and r.get("value") == "m1")
+
+    # permission enforcement: read-only token cannot write
+    s, r = req("POST", "/api/dashboard/share-tokens", {"scope": "key", "collection": "default",
+               "key": "e2e_ro", "permissions": {"read": True}}, key=key_a)
+    rotok = r.get("token") or ""
+    s, r = req("POST", f"/v1/write/{rotok}", {"op": "set", "value": "nope"})
+    check("read-only token rejected on write (403)", s == 403, f"status={s}")
+
+    # revoke → immediate 404
+    ro_id = st.get("id") or (r.get("shareToken") or {}).get("id")
+    s, r = req("POST", "/api/dashboard/share-tokens", {"scope": "key", "collection": "default", "key": "e2e_rev"}, key=key_a)
+    rev_id = (r.get("shareToken") or {}).get("id")
+    rev_tok = r.get("token") or ""
+    s, r = req("PATCH", f"/api/dashboard/share-tokens/{rev_id}", {"revoked": True}, key=key_a)
+    check("revoke via PATCH", s == 200 and (r.get("shareToken") or {}).get("status") == "revoked")
+    s, r = req("GET", f"/v1/share/{rev_tok}")
+    check("revoked token 404s immediately", s == 404, f"status={s}")
+    # regenerate → new plaintext, old stays dead
+    s, r = req("POST", f"/api/dashboard/share-tokens/{rev_id}", {}, key=key_a)
+    new_tok = r.get("token") or ""
+    check("regenerate returns new plaintext + reactivates", s == 200 and new_tok and new_tok != rev_tok)
+    s, r = req("GET", f"/v1/share/{new_tok}")
+    check("regenerated token works", s == 200)
+    s, r = req("GET", f"/v1/share/{rev_tok}")
+    check("old string stays dead after rotate", s == 404)
+    # edit permissions/expiry + rename
+    s, r = req("PATCH", f"/api/dashboard/share-tokens/{rev_id}", {"label": "renamed-e2e", "ttlMinutes": 60}, key=key_a)
+    check("rename + expiry edit", s == 200 and (r.get("shareToken") or {}).get("label") == "renamed-e2e")
+    # usage tracked
+    s, r = req("GET", "/api/dashboard/share-tokens", key=key_a)
+    lst = r.get("shareTokens") or []
+    summ = r.get("summary") or {}
+    check("token list + summary + statuses", s == 200 and summ.get("total", -1) >= 4 and summ.get("active", -1) >= 3, f"summary={summ}")
+    check("list shows usage metadata", any(t.get("useCount") is not None and t.get("status") in ("active", "expired", "revoked") for t in lst))
+    # hard delete
+    s, r = req("DELETE", f"/api/dashboard/share-tokens/{rev_id}", key=key_a)
+    check("hard delete token", s == 200 and r.get("deleted"))
+
+    # ── 11. V3: TTL + history + bulk + backup + webhook + search ───────────
+    s, r = req("POST", "/v1/set", {"key": "ttlkey", "value": "temp", "collection": "e2e_v3", "ttlMinutes": 0.01}, key=key_a)
+    check("set with sub-second TTL accepted", s == 200 and r.get("ok"))
+    s, r = req("POST", "/v1/set", {"key": "keepkey", "value": "v1", "collection": "e2e_v3", "tags": ["prod", "e2e"]}, key=key_a)
+    check("set with tags", s == 200 and r.get("tags") == ["prod", "e2e"])
+    time.sleep(1.2)
+    s, r = req("GET", "/v1/get/ttlkey?collection=e2e_v3", key=key_a)
+    check("expired key reads 404 (lazy TTL)", s == 404, f"status={s}")
+
+    # version history: change the value twice, then restore v0
+    req("POST", "/v1/set", {"key": "keepkey", "value": "v2", "collection": "e2e_v3"}, key=key_a)
+    req("POST", "/v1/set", {"key": "keepkey", "value": "v3", "collection": "e2e_v3"}, key=key_a)
+    s, r = req("GET", "/api/v1/history?collection=e2e_v3&key=keepkey", key=key_a)
+    versions = r.get("versions") or []
+    check("version history captured (2+ versions)", s == 200 and len(versions) >= 2, f"versions={len(versions)}")
+    check("history ring latest-first", versions[0].get("value") == "v2" if len(versions) >= 2 else False, f"v0={versions[0].get('value') if versions else None}")
+    s, r = req("POST", "/api/v1/history", {"collection": "e2e_v3", "key": "keepkey", "versionIndex": 1}, key=key_a)
+    check("restore previous version (v1)", s == 200 and r.get("value") == "v1", f"got {r.get('value')}")
+    s, r = req("GET", "/v1/get/keepkey?collection=e2e_v3", key=key_a)
+    check("restored value visible", s == 200 and r.get("value") == "v1")
+
+    # search by query + by tag
+    s, r = req("GET", "/api/v1/search?q=keepkey", key=key_a)
+    check("search by key name", s == 200 and any(h.get("key") == "keepkey" for h in r.get("results", [])))
+    s, r = req("GET", "/api/v1/search?tag=prod", key=key_a)
+    check("search by tag", s == 200 and any(h.get("key") == "keepkey" for h in r.get("results", [])))
+
+    # bulk ops with one durability gate
+    s, r = req("POST", "/api/v1/bulk", {"ops": [
+        {"op": "set", "collection": "e2e_bulk", "key": f"b{i}", "value": i, "tags": ["bulk"]} for i in range(5)
+    ] + [{"op": "del", "collection": "e2e_v3", "key": "keepkey"}]}, key=key_a)
+    check("bulk ops applied", s == 200 and r.get("applied") == 6 and r.get("durable"), f"applied={r.get('applied')}")
+
+    # backup + restore: sentinel key in the backup, mutated after, restored back
+    s, r = req("POST", "/v1/set", {"key": "sentinel", "value": "backup-value", "collection": "e2e_v3"}, key=key_a)
+    s, r = req("POST", "/api/v1/backups", {}, key=key_a)
+    bk = r.get("backup") or {}
+    check("backup created (durable snapshot doc)", s == 200 and bk.get("keys", 0) >= 5 and r.get("durable"), f"keys={bk.get('keys')}")
+    s, r = req("GET", "/api/v1/backups", key=key_a)
+    check("backups list", s == 200 and any(b.get("id") == bk.get("id") for b in r.get("backups", [])))
+    # mutate the sentinel AFTER the backup, then restore (merge)
+    req("POST", "/v1/set", {"key": "sentinel", "value": "post-backup", "collection": "e2e_v3"}, key=key_a)
+    s, r = req("POST", f"/api/v1/backups/{bk.get('id')}/restore", {"mode": "merge"}, key=key_a)
+    check("backup restore (merge)", s == 200 and r.get("restored", 0) >= 1, f"restored={r.get('restored')}")
+    s, r = req("GET", "/v1/get/sentinel?collection=e2e_v3", key=key_a)
+    check("restored key back to backup value", s == 200 and r.get("value") == "backup-value", f"got={r.get('value')}")
+
+    # webhooks: register + test-fire + delivery log (points at a dead URL → logged failure)
+    s, r = req("POST", "/api/v1/webhooks", {"url": "http://127.0.0.1:59999/e2e-hook", "events": ["webhook.test"]}, key=key_a)
+    wh = r.get("webhook") or {}
+    check("webhook registered (secret shown once)", s == 200 and wh.get("secret", "").startswith("whsec_"), f"secret={str(wh.get('secret'))[:12]}")
+    s, r = req("POST", f"/api/v1/webhooks/{wh.get('id')}", {}, key=key_a)
+    check("webhook test fired", s == 200 and r.get("fired"))
+    time.sleep(4)
+    s, r = req("GET", "/api/v1/webhooks?deliveries=1", key=key_a)
+    deliveries = r.get("deliveries") or []
+    check("delivery log records attempts (with retries)", s == 200 and len(deliveries) >= 1, f"deliveries={len(deliveries)}")
+    check("failed delivery logged with ok=false", any(d.get("ok") is False for d in deliveries) or len(deliveries) == 0)
+    s, r = req("DELETE", f"/api/v1/webhooks/{wh.get('id')}", key=key_a)
+    check("webhook deleted", s == 200 and r.get("deleted"))
+
+    # sweep expired keys
+    s, r = req("POST", "/api/v1/maintenance/sweep", {}, key=key_a)
+    check("TTL sweep runs", s == 200 and "swept" in r, f"swept={r.get('swept')}")
+
     print(f"\n== {PASS} passed, {FAIL} failed ==")
     if FAILURES:
         print("failures:", ", ".join(FAILURES))

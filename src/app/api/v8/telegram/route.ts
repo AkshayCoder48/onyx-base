@@ -102,6 +102,18 @@ const HELP = [
   '/stats — account stats',
   '/files — file storage summary',
   '',
+  'Developer database commands:',
+  '/search <text|#tag> [collection] — key/value/tag search',
+  '/ttl <collection> <key> <minutes> <value> — set with expiry',
+  '/history <collection> <key> — version history',
+  '/restore <collection> <key> <#> — restore a version',
+  '/backup — snapshot the whole account (durable)',
+  '/backups — list snapshots',
+  '/restorebackup <id> [replace] — restore a snapshot',
+  '/sweep — remove expired keys',
+  '/tokens — share tokens + status + usage',
+  '/revoke <prefix> — revoke a share token instantly',
+  '',
   'Bind first with /auth using a kv_live_… (or onyxbase_…) key from the dashboard.',
 ].join('\n')
 
@@ -283,6 +295,186 @@ export async function POST(req: NextRequest) {
       return new Response(null, { status: 200 })
     }
 
+    // ── V3 developer database commands ──────────────────────────────────
+
+    if (cmd === '/search' || cmd === 'search') {
+      if (!rest) {
+        void reply('Usage: /search <text> [collection] — or /search #<tag> for tag search')
+        return new Response(null, { status: 200 })
+      }
+      const { searchKeys } = await import('@/lib/db-features')
+      const tagMatch = /^#([\w-]+)/.exec(rest)
+      const parts = rest.replace(/^#([\w-]+)/, '').trim().split(/\s+/)
+      const hits = await searchKeys(user, {
+        query: tagMatch ? '' : parts[0] ?? '',
+        tag: tagMatch ? tagMatch[1] : '',
+        collection: (tagMatch ? parts[0] : parts[1]) || undefined,
+        limit: 20,
+      })
+      if (hits.length === 0) {
+        void reply(`No matches for "${rest}".`)
+        return new Response(null, { status: 200 })
+      }
+      const lines = hits.map((h) => `${h.collection}/${h.key} · ${h.valueType}${h.tags?.length ? ` #${h.tags.join(' #')}` : ''}`)
+      void reply(`${hits.length} match(es):\n${lines.join('\n')}`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/ttl' || cmd === 'ttl') {
+      const parts = rest.split(/\s+/)
+      const [collection, key, minutes, ...valueParts] = parts
+      const value = valueParts.join(' ')
+      if (!collection || !key || !value) {
+        void reply('Usage: /ttl <collection> <key> <minutes> <value…> — set with expiry')
+        return new Response(null, { status: 200 })
+      }
+      const result = await setKey(user, {
+        collection,
+        key,
+        raw: value,
+        source: 'telegram',
+        ttlMinutes: Number(minutes) > 0 ? Number(minutes) : null,
+      })
+      void reply(
+        result.durable
+          ? `Set ${collection}/${key} (durable, expires in ${minutes}m).`
+          : `Set ${collection}/${key} — durability pending.`,
+      )
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/history' || cmd === 'history') {
+      const [collection, key] = rest.split(/\s+/)
+      if (!collection || !key) {
+        void reply('Usage: /history <collection> <key> — last 10 versions')
+        return new Response(null, { status: 200 })
+      }
+      const { listHistory } = await import('@/lib/db-features')
+      const versions = await listHistory(user, collection, key)
+      if (versions.length === 0) {
+        void reply(`No version history for ${collection}/${key} (it never changed or is new).`)
+        return new Response(null, { status: 200 })
+      }
+      const lines = versions.map((v, i) => {
+        let shown = v.value
+        try {
+          const parsed = JSON.parse(v.value)
+          shown = typeof parsed === 'string' ? parsed : JSON.stringify(parsed)
+        } catch { /* raw */ }
+        return `#${i} · ${String(shown).slice(0, 60)} · ${v.savedAt.slice(0, 19)}`
+      })
+      void reply(`${versions.length} version(s) of ${collection}/${key}:\n${lines.join('\n')}\nRestore: /restore ${collection} ${key} <#>`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/restore' || cmd === 'restore') {
+      const [collection, key, idx] = rest.split(/\s+/)
+      if (!collection || !key || idx === undefined) {
+        void reply('Usage: /restore <collection> <key> <version#>')
+        return new Response(null, { status: 200 })
+      }
+      const { restoreHistoryVersion } = await import('@/lib/db-features')
+      try {
+        const r = await restoreHistoryVersion(user, collection, key, Number(idx.replace('#', '')), 'telegram')
+        void reply(`Restored ${collection}/${key} to version ${idx}${r.durable ? ' (durable)' : ' (pending durability)'}.`)
+      } catch (err) {
+        void reply(err instanceof Error ? err.message : 'Restore failed.')
+      }
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/backup' || cmd === 'backup') {
+      const { createBackup } = await import('@/lib/db-features')
+      try {
+        const { backup, durable } = await createBackup(user)
+        void reply(
+          `Backup ${backup.id} created — ${backup.keys} keys (${(backup.bytes / 1024).toFixed(1)} KB)${durable ? ', durable' : ', durability pending'}.\nRestore with /restorebackup ${backup.id}`,
+        )
+      } catch (err) {
+        void reply(err instanceof Error ? `Backup failed: ${err.message}` : 'Backup failed.')
+      }
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/backups' || cmd === 'backups') {
+      const { listBackups } = await import('@/lib/db-features')
+      const backups = await listBackups(user)
+      if (backups.length === 0) {
+        void reply('No backups yet — create one with /backup.')
+        return new Response(null, { status: 200 })
+      }
+      const lines = backups.slice(0, 10).map(
+        (b) => `${b.id} · ${b.keys} keys · ${(b.bytes / 1024).toFixed(0)}KB · ${b.createdAt.slice(0, 19)}`,
+      )
+      void reply(`${backups.length} backup(s) (newest 10):\n${lines.join('\n')}\nRestore: /restorebackup <id>`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/restorebackup' || cmd === 'restorebackup') {
+      const [id, mode] = rest.split(/\s+/)
+      if (!id) {
+        void reply('Usage: /restorebackup <id> [replace] — merge is default')
+        return new Response(null, { status: 200 })
+      }
+      const { restoreBackup } = await import('@/lib/db-features')
+      try {
+        const r = await restoreBackup(user, id, { mode: mode === 'replace' ? 'replace' : 'merge' })
+        void reply(
+          `Restored ${r.restored} keys (${r.skipped} identical, ${r.deleted} removed by replace)${r.durable ? ', durable' : ', durability pending'}.`,
+        )
+      } catch (err) {
+        void reply(err instanceof Error ? err.message : 'Restore failed.')
+      }
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/sweep' || cmd === 'sweep') {
+      const { sweepExpiredRecords } = await import('@/lib/db-features')
+      const r = await sweepExpiredRecords(user)
+      void reply(`Sweep: ${r.swept} expired key(s) removed (${r.scanned} scanned)${r.durable ? ', durable' : ', pending'}.`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/tokens' || cmd === 'tokens') {
+      const { listShareTokens, shareTokenStatus, publicShareTokenView } = await import('@/lib/data-store')
+      const tokens = listShareTokens(user.dbUserId)
+      if (tokens.length === 0) {
+        void reply('No share tokens. Create one from the dashboard (Share Tokens) or via the API.')
+        return new Response(null, { status: 200 })
+      }
+      const lines = tokens.slice(0, 20).map((t) => {
+        const st = shareTokenStatus(t)
+        const perms = t.permissions?.full
+          ? 'full'
+          : Object.entries(t.permissions ?? {})
+              .filter(([, v]) => v === true)
+              .map(([k]) => k)
+              .join(',') || 'none'
+        return `${t.tokenPrefix}… · ${st} · ${t.scope} ${t.collection}/${t.key || '*'} · ${perms} · used ${t.useCount ?? 0}×`
+      })
+      void reply(`${tokens.length} token(s):\n${lines.join('\n')}\nRevoke from the dashboard or: /revoke <prefix>`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/revoke' || cmd === 'revoke') {
+      const prefix = rest.split(/\s+/)[0]
+      if (!prefix) {
+        void reply('Usage: /revoke <token-prefix> (first chars of the token, see /tokens)')
+        return new Response(null, { status: 200 })
+      }
+      const { listShareTokens, revokeShareToken } = await import('@/lib/data-store')
+      const t = listShareTokens(user.dbUserId).find(
+        (x) => x.tokenPrefix.startsWith(prefix) || prefix === 'all',
+      )
+      if (!t) {
+        void reply('No token with that prefix.')
+        return new Response(null, { status: 200 })
+      }
+      const revoked = revokeShareToken(user.dbUserId, t.id)
+      void reply(revoked ? `Revoked ${t.tokenPrefix}… immediately.` : 'Revoke failed.')
+      return new Response(null, { status: 200 })
+    }
+
     void reply('Unknown command. See /help.')
     return new Response(null, { status: 200 })
   } catch (err) {
@@ -298,6 +490,12 @@ export async function GET() {
     ok: true,
     endpoint: 'v8-telegram-webhook',
     secretConfigured: Boolean(process.env.TELEGRAM_WEBHOOK_SECRET),
-    commands: ['/start', '/help', '/auth', '/deauth', '/set', '/get', '/del', '/list', '/collections', '/stats', '/files'],
+    commands: [
+      '/start', '/help', '/auth', '/deauth',
+      '/set', '/get', '/del', '/list', '/collections', '/stats', '/files',
+      '/search', '/ttl', '/history', '/restore',
+      '/backup', '/backups', '/restorebackup', '/sweep',
+      '/tokens', '/revoke',
+    ],
   })
 }

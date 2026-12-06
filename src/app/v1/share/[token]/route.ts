@@ -2,27 +2,26 @@ import { NextRequest } from 'next/server'
 import { fail, ok } from '@/lib/auth'
 import {
   resolveShareToken,
+  shareTargetFor,
   findRecord,
+  findRecordAsync,
   addLog,
-  findUserByDbId,
 } from '@/lib/data-store'
+import { isRecordExpired } from '@/lib/kv'
 
 export const runtime = 'nodejs'
 
 /**
- * GET /v1/share/[token]
+ * GET /v1/share/[token] — V3 public read endpoint.
  *
- * PUBLIC, unauthenticated read endpoint designed to be safe to call from
- * public HTML (CodePen, static sites, browser extensions).
+ * PUBLIC, unauthenticated, safe to call from public HTML. The token is
+ * resolved by HASH (O(1) index), scoped (key / collection via ?key= /
+ * account via ?collection=&key=) and permission-checked ('read', or
+ * 'download' for file records).
  *
- * The token in the URL is a scoped, revocable share token — NOT the owner's
- * master API key. It is bound to exactly one (collection, key) pair and a
- * `read` / `readwrite` mode. Leaking it only exposes that single value; the
- * owner can revoke or rotate it instantly from the dashboard.
- *
- * Rate-limited per IP (configured per token). Optionally time-limited (TTL).
- *
- * Response: { ok, key, value, type, collection, updatedAt }
+ * Response: { ok, key, value, type, collection, updatedAt, tags, expiresAt }
+ * A valid token whose target key does not exist (yet) returns value:null —
+ * public consumers can detect null instead of crashing.
  */
 export async function GET(
   req: NextRequest,
@@ -34,21 +33,31 @@ export async function GET(
     req.headers.get('x-real-ip') ||
     'unknown'
 
-  const resolved = resolveShareToken(token, ip, 'read')
+  const resolved = await resolveShareToken(token, ip, 'read')
   if (!resolved.ok) {
     return fail(resolved.reason, resolved.status)
   }
   const rec = resolved.record
 
-  const record = findRecord(rec.userId, rec.collection, rec.key)
-  if (!record) {
-    // The token is valid but the underlying key was deleted. Return null value
-    // rather than 404 so public consumers don't crash — they can detect null.
+  const target = shareTargetFor(rec, {
+    collection: req.nextUrl.searchParams.get('collection'),
+    key: req.nextUrl.searchParams.get('key'),
+  })
+  if ('error' in target) {
+    return fail(target.error, 400)
+  }
+  const { collection, key } = target
+
+  // Prefer the async read-through (cold shards download lazily).
+  const record =
+    (await findRecordAsync(rec.userId, collection, key).catch(() => undefined)) ??
+    findRecord(rec.userId, collection, key)
+  if (!record || isRecordExpired(record)) {
     return ok({
-      key: rec.key,
+      key,
       value: null,
       type: 'null',
-      collection: rec.collection,
+      collection,
       updatedAt: null,
       note: 'Key does not exist yet.',
     })
@@ -66,8 +75,8 @@ export async function GET(
     addLog({
       dbUserId: rec.userId,
       action: 'share_read',
-      key: rec.key,
-      detail: `collection=${rec.collection} ip=${ip} token=${rec.token.slice(0, 10)}…`,
+      key,
+      detail: `collection=${collection} ip=${ip} token=${rec.tokenPrefix}…`,
       source: 'share',
       ip,
     })
@@ -81,5 +90,7 @@ export async function GET(
     type: record.valueType,
     collection: record.collection,
     updatedAt: record.updatedAt,
+    tags: record.tags ?? null,
+    expiresAt: record.expiresAt ?? null,
   })
 }

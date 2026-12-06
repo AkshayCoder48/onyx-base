@@ -38,6 +38,12 @@ import {
   FileText,
   Loader2,
   ExternalLink,
+  Timer,
+  History as HistoryIcon,
+  Search,
+  Layers,
+  Archive,
+  Webhook as WebhookIcon,
 } from 'lucide-react'
 import { PageHeader } from './shell'
 import { useOnyxBase } from '@/lib/store'
@@ -938,8 +944,38 @@ localStorage.removeItem('cloudkv-session')`} />
             />
             <FeatureCard
               icon={<Share2 className="size-4" />}
-              title="Public Share"
-              body="Create scoped, rate-limited, expiring, revocable share tokens that wrap exactly one (collection, key) pair. Choose mode (read / write / readwrite), allowed ops (set / incr / append), max value length, incr bounds, per-IP rate limit, and TTL. Each token comes with copy-paste-ready readUrl and writeUrl — safe to embed in CodePen, static HTML, or browser extensions."
+              title="Public Share (V3)"
+              body="Scoped, revocable public tokens — rebuilt in V3: stored as SHA-256 hashes (the plaintext is shown exactly once), resolved through an O(1) hash index with cold-instance recovery, and usable beyond one key — scope a token to a single key, a whole table (?key=) or the whole account (?collection=&key=). Granular permissions (read/write/update/delete/upload/download/manageCollections/full), TTL, per-IP rate limit, IP allowlist, rename, edit, revoke/reactivate, regenerate (old string dies instantly) and per-instance usage stats — all from the Share Tokens dashboard section."
+            />
+            <FeatureCard
+              icon={<Timer className="size-4" />}
+              title="Key TTL + Auto-Expiry"
+              body="Set ttlMinutes on any write (/v1/set, bulk, bot /ttl) and the key disappears on schedule: expired keys read as missing immediately (lazy expiry) and POST /api/v1/maintenance/sweep (or the bot's /sweep) reclaims their storage with tombstoned deletes."
+            />
+            <FeatureCard
+              icon={<HistoryIcon className="size-4" />}
+              title="Version History + Restore"
+              body="Every value change pushes the previous value onto a capped (10-deep) per-key ring in the __history__ system table. GET /api/v1/history?collection=&key= lists versions; POST /api/v1/history restores any of them as a durable write (the restore itself is versioned). Bot: /history and /restore."
+            />
+            <FeatureCard
+              icon={<Search className="size-4" />}
+              title="Tags + Advanced Search"
+              body="Tag keys on write (tags: ['prod','cache']) and query them: GET /api/v1/search?q=needle&tag=prod&collection=metrics matches key names, JSON value contents and tags, reporting which side matched. Bot: /search text or /search #tag."
+            />
+            <FeatureCard
+              icon={<Layers className="size-4" />}
+              title="Bulk Operations"
+              body="POST /api/v1/bulk batches up to 1000 mixed set/del ops behind ONE durability gate — per-op errors are reported without failing the batch. Perfect for seeding, migrations and re-shaping data with a single round trip."
+            />
+            <FeatureCard
+              icon={<Archive className="size-4" />}
+              title="Database Backups"
+              body="POST /api/v1/backups snapshots your entire account as one gzipped Telegram document (registered in __backups__, newest 10 kept, older documents quietly deleted). List them, then restore merge-style or replace-mode (deletes keys absent from the snapshot). The Telegram bot does the same with /backup, /backups and /restorebackup."
+            />
+            <FeatureCard
+              icon={<WebhookIcon className="size-4" />}
+              title="Webhooks / Triggers"
+              body="POST /api/v1/webhooks registers HTTP callbacks for record.set, record.delete, file.upload, token.use, token.revoke, backup.create/restore events. Every delivery is HMAC-SHA256-signed (x-onyx-signature), retried twice with backoff, and logged per-attempt in a capped delivery log you can inspect from the Webhooks dashboard section. Test-fire any hook with one click."
             />
             <FeatureCard
               icon={<Table2 className="size-4" />}

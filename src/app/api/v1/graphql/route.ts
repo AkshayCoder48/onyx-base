@@ -8,6 +8,7 @@ import {
   resolveChatId,
   resolveBotToken,
   resolveBotApiBaseUrl,
+  isSystemCollection,
 } from '@/lib/data-store'
 import { listKeysWithRehydrate, getKey, setKey, deleteKey, logAction } from '@/lib/kv'
 import {
@@ -116,7 +117,12 @@ async function loadRows(user: AuthenticatedUser, table: string): Promise<TableRo
 // ─── Build the auto-generated schema from the LIVE tables ──────────────────
 
 async function buildSchemaFor(user: AuthenticatedUser, req: NextRequest): Promise<GraphQLSchema> {
-  const collections = listCollections(user.dbUserId).filter((c) => c.name !== SYSTEM_TABLES_COLLECTION)
+  // SYSTEM collections (version history, webhook/backup registries, table
+  // metadata, buckets…) are engine bookkeeping — GraphQL type names may not
+  // start with "__" and none of them belong in the public schema.
+  const collections = listCollections(user.dbUserId).filter(
+    (c) => c.name !== SYSTEM_TABLES_COLLECTION && !isSystemCollection(c.name),
+  )
   const schemaRecords = await listKeysWithRehydrate(user, SYSTEM_TABLES_COLLECTION).catch(() => [])
   const schemas = new Map<string, TableSchema | null>()
   for (const r of schemaRecords) {

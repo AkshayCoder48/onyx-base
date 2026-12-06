@@ -221,12 +221,20 @@ export async function POST(req: NextRequest) {
 
     // If value already came typed (JSON), keep it; else coerce from string.
     const isRawString = typeof body.value === 'string'
+    const ttlMinutes =
+      typeof body.ttlMinutes === 'number' && body.ttlMinutes > 0 ? body.ttlMinutes : null
+    const tags =
+      Array.isArray(body.tags) && body.tags.length > 0
+        ? (body.tags as unknown[]).filter((x) => typeof x === 'string' && x.trim()).map((x) => String(x).trim().slice(0, 64)).slice(0, 20)
+        : null
     p.span('op')
     const result = await setKey(user, {
       key,
       collection,
       source: 'api',
       json: isRawString ? coerceValue(body.value as string).value : body.value,
+      ttlMinutes,
+      tags,
     })
     p.end('op')
 
@@ -242,6 +250,8 @@ export async function POST(req: NextRequest) {
         type: result.valueType,
         collection: result.collection,
         durable,
+        expiresAt: result.expiresAt ?? null,
+        tags: result.tags ?? null,
         ...(result.syncMs !== undefined ? { syncMs: result.syncMs } : {}),
         ...(throttle ? { throttle } : {}),
       }),

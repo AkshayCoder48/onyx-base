@@ -8,6 +8,7 @@ import {
   resolveChatId,
   resolveBotToken,
   resolveBotApiBaseUrl,
+  isSystemCollection,
 } from '@/lib/data-store'
 import { listKeys, logAction } from '@/lib/kv'
 import {
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
   const schemaRecords = await listKeys(user, SYSTEM_TABLES_COLLECTION).catch(() => [])
   for (const r of schemaRecords) schemas.add(r.key)
   const tables = collections
-    .filter((c) => c.name !== SYSTEM_TABLES_COLLECTION)
+    .filter((c) => c.name !== SYSTEM_TABLES_COLLECTION && !isSystemCollection(c.name))
     .map((c) => ({
       name: c.name,
       rows: c.records,

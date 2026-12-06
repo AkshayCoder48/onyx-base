@@ -199,6 +199,10 @@ export interface RecordEntry {
    * read. When set, `value` is '' and the real value lives at fileId.
    */
   valueRef?: { fileId: string; messageId: number; bytes: number } | null
+  /** V3: key TTL — ISO instant after which the key is gone (swept lazily). */
+  expiresAt?: string | null
+  /** V3: free-form key tags (searchable via /api/v1/search and bot /search). */
+  tags?: string[] | null
 }
 
 /**
@@ -222,6 +226,70 @@ export interface RecordTombstone {
 
 /** Tombstones older than this are pruned (7 days — far beyond any sync lag). */
 export const TOMBSTONE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+// ─── V3: system collections + per-key version history ────────────────────────
+
+/** Collections that are engine/bookkeeping — never versioned, never hook-fired. */
+export const SYSTEM_COLLECTION_NAMES = new Set([
+  '__history__',
+  '__tables__',
+  '__buckets__',
+  '__backups__',
+  '__webhooks__',
+  '__webhook_log__',
+  '__telegram_bindings__',
+  '__v5__',
+])
+
+export function isSystemCollection(name: string): boolean {
+  return SYSTEM_COLLECTION_NAMES.has(name)
+}
+
+export interface HistoryVersionEntry {
+  value: string
+  valueType: string
+  savedAt: string
+  updatedAt: string
+}
+
+/** Version ring cap (latest N superseded values per key). */
+const HISTORY_KEEP = 10
+
+/**
+ * Push a superseded value onto the key's version ring (recorded in the
+ * `__history__` system collection, one record per key, latest-first).
+ * Called from the upsert paths BEFORE the new value lands.
+ */
+export function pushHistoryRecord(
+  dbUserId: string,
+  publicUserId: string,
+  collection: string,
+  key: string,
+  superseded: { value: string; valueType: string; updatedAt: string },
+): void {
+  try {
+    const hkey = `${collection}~${key}`
+    const existing = findRecord(dbUserId, '__history__', hkey)
+    let ring: HistoryVersionEntry[] = []
+    if (existing) {
+      try {
+        ring = (JSON.parse(existing.value) as { v?: HistoryVersionEntry[] }).v ?? []
+      } catch {
+        ring = []
+      }
+    }
+    ring.unshift({ ...superseded, savedAt: new Date().toISOString() })
+    ring = ring.slice(0, HISTORY_KEEP)
+    upsertRecord(dbUserId, publicUserId, {
+      collection: '__history__',
+      key: hkey,
+      value: JSON.stringify({ v: ring }),
+      valueType: 'object',
+    })
+  } catch {
+    /* history is best-effort — never break the write */
+  }
+}
 
 export interface LogEntry {
   id: string
@@ -266,13 +334,34 @@ export interface TelegramConfigRecord {
  */
 export interface ShareTokenRecord {
   id: string
-  /** The public token string, e.g. `st_a1b2c3...`. Safe to put in HTML. */
-  token: string
+  /**
+   * V3: sha256(pepper + plaintext-token) — the ONLY stored secret form.
+   * The plaintext is returned ONCE at mint/regenerate time, never persisted.
+   * (Old records carried `token` in plaintext; a lazy migration hashes them
+   * and drops the plaintext on first index build.)
+   */
+  tokenHash: string
+  /** First 10 chars of the plaintext — lets the owner match tokens in lists. */
+  tokenPrefix: string
+  /** LEGACY field: plaintext token on pre-V3 records (wiped by migration). */
+  token?: string
   /** Owner's dbUserId. */
   userId: string
+  /**
+   * V3: what the token can reach.
+   *   'key'        — exactly (collection, key) — the V2 behavior
+   *   'collection' — every key in `collection` (?key= selects the target)
+   *   'account'    — every collection (?collection=&key= select the target)
+   */
+  scope: 'key' | 'collection' | 'account'
   collection: string
   key: string
-  /** read | write | readwrite — what the public token can do. */
+  /**
+   * V3: granular permissions. `full` implies everything. `mode` (legacy
+   * field kept for manifest compatibility) is derived on every change.
+   */
+  permissions: ShareTokenPermissions
+  /** read | write | readwrite — DERIVED from permissions (legacy compat). */
   mode: 'read' | 'write' | 'readwrite'
   /** Optional human label for the dashboard list. */
   label: string | null
@@ -287,10 +376,40 @@ export interface ShareTokenRecord {
   /** For `incr`: clamp the resulting counter to [incrMin, incrMax]. null = unbounded. */
   incrMin: number | null
   incrMax: number | null
+  /** V3: optional IP allowlist (exact strings or exact /32 IPv4). Empty = all. */
+  ipAllowlist?: string[] | null
   createdAt: string
   lastUsedAt: string | null
   revoked: boolean
+  revokedAt?: string | null
+  /** V3: usage counter (per-instance; flushed to disk periodically, NOT per use). */
+  useCount?: number
 }
+
+/** V3 share-token permission flags (all optional; `full` grants everything). */
+export interface ShareTokenPermissions {
+  read?: boolean
+  write?: boolean
+  update?: boolean
+  delete?: boolean
+  upload?: boolean
+  download?: boolean
+  manageCollections?: boolean
+  full?: boolean
+}
+
+/** Every valid V3 share-token permission name. */
+export const SHARE_TOKEN_PERMISSIONS = [
+  'read',
+  'write',
+  'update',
+  'delete',
+  'upload',
+  'download',
+  'manageCollections',
+  'full',
+] as const
+export type ShareTokenPermission = (typeof SHARE_TOKEN_PERMISSIONS)[number]
 
 export interface FileRecord {
   id: string
@@ -3345,6 +3464,8 @@ export function upsertRecordsBulk(
     value: string
     valueType: string
     valueRef?: { fileId: string; messageId: number; bytes: number } | null
+    expiresAt?: string | null
+    tags?: string[] | null
   }>,
 ): number {
   // V7 'Ignis': O(log n) SkipList puts — no store.records involvement, no
@@ -3358,6 +3479,17 @@ export function upsertRecordsBulk(
       if (existing?.valueRef?.messageId) {
         void deleteKvMessage(existing.valueRef.messageId)
       }
+      if (
+        existing &&
+        existing.value !== (item.valueRef ? '' : item.value) &&
+        !isSystemCollection(item.collection)
+      ) {
+        pushHistoryRecord(dbUserId, publicUserId, item.collection, item.key, {
+          value: existing.value,
+          valueType: existing.valueType,
+          updatedAt: existing.updatedAt,
+        })
+      }
       const record: RecordEntry = {
         id: existing?.id ?? cuid(),
         userId: dbUserId,
@@ -3369,6 +3501,8 @@ export function upsertRecordsBulk(
         valueRef: item.valueRef ?? null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
+        expiresAt: item.expiresAt !== undefined ? (item.expiresAt || null) : (existing?.expiresAt ?? null),
+        tags: item.tags !== undefined ? (item.tags && item.tags.length > 0 ? item.tags : null) : (existing?.tags ?? null),
       }
       eng.put(record)
       count++
@@ -3439,6 +3573,10 @@ export function upsertRecord(
     chatId?: string
     botToken?: string
     botApiBaseUrl?: string
+    /** V3: key TTL (ISO instant) — null CLEARS expiry on a fresh set (Redis SET semantics). */
+    expiresAt?: string | null
+    /** V3: searchable tags. */
+    tags?: string[] | null
     /**
      * Telemetry writes (email request log): skip scheduling a sync — the
      * data rides the next content pin instead of forcing its own
@@ -3457,6 +3595,15 @@ export function upsertRecord(
     if (existing?.valueRef?.messageId) {
       void deleteKvMessage(existing.valueRef.messageId, opts.chatId, opts.botToken, opts.botApiBaseUrl)
     }
+    // V3: version history — capture the superseded value BEFORE the put
+    // (identical values and system collections never version).
+    if (existing && existing.value !== opts.value && !isSystemCollection(opts.collection)) {
+      pushHistoryRecord(dbUserId, publicUserId, opts.collection, opts.key, {
+        value: existing.value,
+        valueType: existing.valueType,
+        updatedAt: existing.updatedAt,
+      })
+    }
     const record: RecordEntry = {
       id: existing?.id ?? cuid(),
       userId: dbUserId,
@@ -3468,6 +3615,10 @@ export function upsertRecord(
       valueRef: existing?.valueRef ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      // V3 TTL/tags: undefined = PRESERVE on update (updates of the value
+      // must not wipe metadata); null/'' = clear; string = set.
+      expiresAt: opts.expiresAt !== undefined ? (opts.expiresAt || null) : (existing?.expiresAt ?? null),
+      tags: opts.tags !== undefined ? (opts.tags && opts.tags.length > 0 ? opts.tags : null) : (existing?.tags ?? null),
     }
     eng.put(record)
     if (!opts.nosync) scheduleAccountSyncForDbUser(dbUserId)
@@ -3487,9 +3638,18 @@ export function upsertRecord(
       void deleteKvMessage(existing.valueRef.messageId, chatId, botToken, botApiBaseUrl)
       existing.valueRef = null
     }
+    if (existing.value !== opts.value && !isSystemCollection(opts.collection)) {
+      pushHistoryRecord(dbUserId, publicUserId, opts.collection, opts.key, {
+        value: existing.value,
+        valueType: existing.valueType,
+        updatedAt: existing.updatedAt,
+      })
+    }
     existing.value = opts.value
     existing.valueType = opts.valueType
     existing.updatedAt = now
+    existing.expiresAt = opts.expiresAt !== undefined ? (opts.expiresAt || null) : (existing.expiresAt ?? null)
+    existing.tags = opts.tags !== undefined ? (opts.tags && opts.tags.length > 0 ? opts.tags : null) : (existing.tags ?? null)
     saveToDisk()
     // legacy V6: the write rides the next delta upload (never a full
     // re-upload). Logged as pending until a verified durable tip subsumes it.
@@ -3511,6 +3671,8 @@ export function upsertRecord(
     telegramMessageId: null,
     createdAt: now,
     updatedAt: now,
+    expiresAt: opts.expiresAt ?? null,
+    tags: opts.tags && opts.tags.length > 0 ? opts.tags : null,
   }
   store.records.push(record)
   saveToDisk()
@@ -4210,28 +4372,176 @@ export function clearTelegramConfig(dbUserId: string): boolean {
   return true
 }
 
-// ─── Public share tokens (source-safe scoped credentials) ────────────────────
+// ─── Public share tokens (V3: hashed, scoped, permissioned) ──────────────────
+//
+// V3 REBUILD. The V2 system stored tokens in PLAINTEXT, did a LINEAR scan +
+// a FULL synchronous disk write (`saveToDisk`) on EVERY public read (the
+// "fucked" performance), and had no cold-instance recovery (multi-instance
+// Vercel randomly 404'd valid tokens), no permissions beyond read/write, and
+// no management (rename/edit/regenerate/usage).
+//
+// V3 properties:
+//   - Tokens are 192-bit random (`st_<base64url>`); only
+//     sha256(pepper:token) is stored. Plaintext is returned ONCE (mint /
+//     regenerate) and never persisted. Pre-V3 records are lazily migrated
+//     (hashed, plaintext dropped).
+//   - O(1) hash-index resolution — no linear scans, no disk writes per use.
+//   - Cold-instance recovery: on a hash miss, ONE bounded rehydrate hunt
+//     through the account index (solo-dev scale: 1-3 accounts), then a
+//     60s negative cache per unknown token (no repeated hunts from junk).
+//   - Scope: 'key' (one record) | 'collection' (any key in it) | 'account'
+//     (any collection) + granular permissions (read/write/update/delete/
+//     upload/download/manageCollections/full) + IP allowlist + TTL + rate
+//     limit.
+//   - Usage tracking is in-memory and flushed to disk on a 10s debounce —
+//     never per request.
+//   - Revocation/expiry/edits sync through the account manifest as before.
 
-/** Generate a public share token: `st_<28 hex>`. */
+/** Hash pepper (set SHARE_TOKEN_PEPPER to rotate; tokens are 192-bit random
+ *  so a constant default is cryptographically fine). */
+const SHARE_TOKEN_PEPPER =
+  process.env.SHARE_TOKEN_PEPPER || 'onyxbase-share-pepper-v3'
+
+/** Generate a public share token: `st_<32 base64url>` (192-bit random). */
 export function generateShareToken(): string {
-  return 'st_' + crypto.randomBytes(14).toString('hex').slice(0, 28)
+  return 'st_' + crypto.randomBytes(24).toString('base64url').slice(0, 32)
 }
 
-/** In-memory per-IP rate-limit tracker: token -> { ip -> [timestamps] }. Not persisted. */
+/** Canonical token hash — sha256(pepper:token), hex. */
+export function hashShareToken(token: string): string {
+  return crypto.createHash('sha256').update(`${SHARE_TOKEN_PEPPER}:${token}`).digest('hex')
+}
+
+/** Map legacy read/write modes to V3 permissions (migration + helpers). */
+function modeToPermissions(mode: 'read' | 'write' | 'readwrite'): ShareTokenPermissions {
+  const canRead = mode === 'read' || mode === 'readwrite'
+  const canWrite = mode === 'write' || mode === 'readwrite'
+  return { read: canRead, write: canWrite, update: canWrite, delete: canWrite }
+}
+
+/** Derive the legacy mode field from V3 permissions (manifest compatibility). */
+function permissionsToMode(p: ShareTokenPermissions): 'read' | 'write' | 'readwrite' {
+  if (p.full) return 'readwrite'
+  const canRead = !!p.read || !!p.download
+  const canWrite = !!(p.write || p.update || p.delete || p.upload || p.manageCollections)
+  if (canRead && canWrite) return 'readwrite'
+  return canRead ? 'read' : canWrite ? 'write' : 'read'
+}
+
+/** Does a permission set grant the needed capability? */
+export function shareTokenAllows(p: ShareTokenPermissions, needed: ShareTokenPermission): boolean {
+  if (p.full) return true
+  if (needed === 'update') return !!(p.update || p.write)
+  if (needed === 'write') return !!(p.write || p.update)
+  if (needed === 'delete') return !!p.delete
+  return !!p[needed]
+}
+
+// ─── Token index (O(1) resolution) ────────────────────────────────────────
+
+const globalForShareIdx = globalThis as unknown as {
+  __onyxShareTokenIndex?: Map<string, ShareTokenRecord>
+  __onyxShareIndexDirty?: boolean
+  __onyxShareHuntNegative?: Map<string, number>
+  __onyxShareUsageDelta?: Map<string, { count: number; lastAt: string }>
+  __onyxShareUsageTimer?: ReturnType<typeof setTimeout> | null
+}
+const shareTokenIndex: Map<string, ShareTokenRecord> =
+  (globalForShareIdx.__onyxShareTokenIndex ??= new Map())
+let shareIndexDirty: boolean = (globalForShareIdx.__onyxShareIndexDirty ??= true)
+const shareHuntNegative: Map<string, number> =
+  (globalForShareIdx.__onyxShareHuntNegative ??= new Map())
+
+function markShareIndexDirty(): void {
+  shareIndexDirty = true
+}
+
+/**
+ * Build/refresh the hash index. Also lazily MIGRATES pre-V3 records (hash
+ * the plaintext, drop it, derive permissions/scope). A cheap size check
+ * catches foreign pushes (manifest restore unions) that bypass the helpers.
+ */
+function ensureShareTokenIndex(): void {
+  const inSync = !shareIndexDirty && shareTokenIndex.size === store.shareTokens.length
+  if (inSync) return
+  shareTokenIndex.clear()
+  let migrated = false
+  for (const t of store.shareTokens) {
+    if (t.token && !t.tokenHash) {
+      t.tokenHash = hashShareToken(t.token)
+      t.tokenPrefix = t.token.slice(0, 10)
+      delete t.token
+      migrated = true
+    }
+    if (!t.tokenHash) continue // corrupt record — never resolvable
+    if (!t.permissions || Object.keys(t.permissions).length === 0) {
+      t.permissions = modeToPermissions(t.mode)
+      migrated = true
+    }
+    if (!t.scope) {
+      t.scope = 'key'
+      migrated = true
+    }
+    if (t.useCount === undefined) t.useCount = 0
+    if (t.revoked && !t.revokedAt) t.revokedAt = t.lastUsedAt ?? t.createdAt
+    shareTokenIndex.set(t.tokenHash, t)
+  }
+  shareIndexDirty = false
+  if (migrated) {
+    saveToDisk()
+    // Migration changes the manifest payload (plaintext dropped) — re-sync
+    // when the account next flushes; schedule is enough, no hard await.
+    for (const uid of new Set(store.shareTokens.map((t) => t.userId))) {
+      scheduleAccountSyncForDbUser(uid)
+    }
+  }
+}
+
+/**
+ * COLD-INSTANCE RECOVERY (the multi-instance 404 bug): when a token hash is
+ * unknown locally, the owning account may simply live on another instance's
+ * manifest. ONE bounded hunt: fetch the account index fresh, rehydrate the
+ * accounts we don't know locally (≤ 12 — solo-dev scale), re-check after
+ * each. A 60s negative cache per token prevents abuse-driven repeat hunts.
+ */
+async function huntShareToken(tokenHash: string): Promise<ShareTokenRecord | null> {
+  const lastHunt = shareHuntNegative.get(tokenHash) ?? 0
+  if (Date.now() - lastHunt < 60_000) return null
+  shareHuntNegative.set(tokenHash, Date.now())
+  try {
+    const idx = await fetchAccountIndex(undefined, undefined, undefined, {
+      fresh: true,
+    }).catch(() => null)
+    if (!idx) return null
+    const known = new Set(store.users.map((u) => u.userId))
+    const unknown = Object.keys(idx.accounts || {}).filter((id) => !known.has(id))
+    for (const id of unknown.slice(0, 12)) {
+      await rehydrateAccountFromTelegram(id, idx).catch(() => null)
+      ensureShareTokenIndex()
+      const hit = shareTokenIndex.get(tokenHash)
+      if (hit) return hit
+    }
+  } catch {
+    /* best-effort hunt */
+  }
+  return null
+}
+
+/** In-memory per-IP rate-limit tracker: tokenId -> { ip -> [timestamps] }. Not persisted. */
 const shareRateBuckets = new Map<string, Map<string, number[]>>()
 
 /**
  * Check the per-IP rate limit for a share token. Returns true if the request
  * is allowed (and records the hit), false if the limit is exceeded.
  */
-function checkRateLimit(token: string, ip: string, limitPerMin: number | null): boolean {
+function checkRateLimit(tokenId: string, ip: string, limitPerMin: number | null): boolean {
   if (!limitPerMin || limitPerMin <= 0) return true // unlimited
   const now = Date.now()
   const windowMs = 60_000
-  let ipMap = shareRateBuckets.get(token)
+  let ipMap = shareRateBuckets.get(tokenId)
   if (!ipMap) {
     ipMap = new Map()
-    shareRateBuckets.set(token, ipMap)
+    shareRateBuckets.set(tokenId, ipMap)
   }
   let hits = ipMap.get(ip) ?? []
   // Drop entries older than the 60s window.
@@ -4245,11 +4555,52 @@ function checkRateLimit(token: string, ip: string, limitPerMin: number | null): 
   return true
 }
 
+// ─── Usage tracking (in-memory; 10s debounced disk flush — never per use) ──
+
+const shareUsageDelta: Map<string, { count: number; lastAt: string }> =
+  (globalForShareIdx.__onyxShareUsageDelta ??= new Map())
+
+function recordShareUse(id: string): void {
+  const cur = shareUsageDelta.get(id) ?? { count: 0, lastAt: new Date().toISOString() }
+  cur.count++
+  cur.lastAt = new Date().toISOString()
+  shareUsageDelta.set(id, cur)
+  if (!globalForShareIdx.__onyxShareUsageTimer) {
+    const timer = setTimeout(() => {
+      globalForShareIdx.__onyxShareUsageTimer = null
+      flushShareUsage()
+    }, 10_000)
+    if (typeof timer.unref === 'function') timer.unref()
+    globalForShareIdx.__onyxShareUsageTimer = timer
+  }
+}
+
+/** Merge usage deltas into the records + one disk write. Local-instance
+ *  counters (honest: multi-instance usage is per-instance). */
+function flushShareUsage(): void {
+  if (shareUsageDelta.size === 0) return
+  try {
+    for (const [id, delta] of shareUsageDelta) {
+      const t = store.shareTokens.find((x) => x.id === id)
+      if (!t) continue
+      t.useCount = (t.useCount ?? 0) + delta.count
+      t.lastUsedAt = delta.lastAt
+    }
+    shareUsageDelta.clear()
+    saveToDisk()
+  } catch {
+    /* usage is best-effort */
+  }
+}
+
 export interface CreateShareTokenOpts {
   dbUserId: string
-  collection: string
-  key: string
-  mode: 'read' | 'write' | 'readwrite'
+  /** V3 scope: 'key' (default) | 'collection' | 'account'. */
+  scope?: 'key' | 'collection' | 'account'
+  collection?: string
+  key?: string
+  /** V3 permissions (flags; `full` grants everything). Default: read-only. */
+  permissions?: ShareTokenPermissions
   label?: string | null
   /** Minutes until expiry; null/0 = never. */
   ttlMinutes?: number | null
@@ -4258,36 +4609,61 @@ export interface CreateShareTokenOpts {
   maxValueLength?: number | null
   incrMin?: number | null
   incrMax?: number | null
+  /** V3: exact-IP allowlist; null/empty = every IP. */
+  ipAllowlist?: string[] | null
 }
 
-export function createShareToken(opts: CreateShareTokenOpts): ShareTokenRecord {
+/**
+ * Mint a share token. Returns the record AND the plaintext token — the ONLY
+ * time the plaintext exists; callers must hand it to the owner immediately
+ * (it is never stored).
+ */
+export function createShareTokenV2(
+  opts: CreateShareTokenOpts,
+): { record: ShareTokenRecord; token: string } {
+  const scope = opts.scope ?? 'key'
+  const collection = scope === 'account' ? '*' : opts.collection || 'default'
+  const key = scope === 'key' ? opts.key || '' : opts.key ?? ''
+  if (scope === 'key' && !key) throw new Error('scope "key" requires a key')
+  if (scope === 'collection' && (!collection || collection === '*')) {
+    throw new Error('scope "collection" requires a collection')
+  }
+  const permissions: ShareTokenPermissions = opts.permissions ?? { read: true }
   const now = new Date().toISOString()
+  const token = generateShareToken()
   const expiresAt =
     opts.ttlMinutes && opts.ttlMinutes > 0
       ? new Date(Date.now() + opts.ttlMinutes * 60_000).toISOString()
       : null
   const record: ShareTokenRecord = {
     id: cuid(),
-    token: generateShareToken(),
+    tokenHash: hashShareToken(token),
+    tokenPrefix: token.slice(0, 10),
     userId: opts.dbUserId,
-    collection: opts.collection || 'default',
-    key: opts.key,
-    mode: opts.mode,
+    scope,
+    collection,
+    key,
+    permissions,
+    mode: permissionsToMode(permissions),
     label: opts.label?.trim() || null,
     expiresAt,
     rateLimitPerMin: opts.rateLimitPerMin ?? null,
-    allowedOps: opts.allowedOps && opts.allowedOps.length > 0 ? opts.allowedOps : ['set', 'incr', 'append'],
+    allowedOps:
+      opts.allowedOps && opts.allowedOps.length > 0 ? opts.allowedOps : ['set', 'incr', 'append'],
     maxValueLength: opts.maxValueLength ?? null,
     incrMin: opts.incrMin ?? null,
     incrMax: opts.incrMax ?? null,
+    ipAllowlist: opts.ipAllowlist && opts.ipAllowlist.length > 0 ? opts.ipAllowlist : null,
     createdAt: now,
     lastUsedAt: null,
     revoked: false,
+    useCount: 0,
   }
   store.shareTokens.push(record)
+  markShareIndexDirty()
   saveToDisk()
   scheduleAccountSyncForDbUser(opts.dbUserId)
-  return record
+  return { record, token }
 }
 
 export function listShareTokens(dbUserId: string): ShareTokenRecord[] {
@@ -4296,82 +4672,228 @@ export function listShareTokens(dbUserId: string): ShareTokenRecord[] {
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
 }
 
-export function findShareToken(token: string): ShareTokenRecord | undefined {
-  return store.shareTokens.find((t) => t.token === token && !t.revoked)
+/** Token lookup by hash (O(1)); includes revoked records. */
+export function findShareTokenByHash(tokenHash: string): ShareTokenRecord | undefined {
+  ensureShareTokenIndex()
+  return shareTokenIndex.get(tokenHash)
 }
 
 export function findShareTokenById(dbUserId: string, id: string): ShareTokenRecord | undefined {
   return store.shareTokens.find((t) => t.id === id && t.userId === dbUserId)
 }
 
-export function revokeShareToken(dbUserId: string, id: string): ShareTokenRecord | null {
-  const t = store.shareTokens.find((t) => t.id === id && t.userId === dbUserId)
+/** V3 edit: rename, permissions, expiry, rate limit, allowlist, revocation. */
+export interface UpdateShareTokenPatch {
+  label?: string | null
+  permissions?: ShareTokenPermissions
+  /** Set a NEW expiry; ttlMinutes: 0/null clears (never expires). */
+  ttlMinutes?: number | null
+  rateLimitPerMin?: number | null
+  allowedOps?: ('set' | 'incr' | 'append')[]
+  maxValueLength?: number | null
+  incrMin?: number | null
+  incrMax?: number | null
+  ipAllowlist?: string[] | null
+  revoked?: boolean
+}
+
+export function updateShareToken(
+  dbUserId: string,
+  id: string,
+  patch: UpdateShareTokenPatch,
+): ShareTokenRecord | null {
+  const t = findShareTokenById(dbUserId, id)
   if (!t) return null
-  t.revoked = true
+  if (patch.label !== undefined) t.label = patch.label === null ? null : patch.label.trim() || null
+  if (patch.permissions !== undefined) {
+    // Normalize: empty permission set (no full, nothing set) is invalid —
+    // a token that can do nothing is a footgun; reject by keeping read.
+    const p = patch.permissions
+    const anySet = p.full || ['read', 'write', 'update', 'delete', 'upload', 'download', 'manageCollections'].some((k) => (p as Record<string, boolean>)[k])
+    t.permissions = anySet ? p : { read: true }
+    t.mode = permissionsToMode(t.permissions)
+  }
+  if (patch.ttlMinutes !== undefined) {
+    t.expiresAt =
+      patch.ttlMinutes && patch.ttlMinutes > 0
+        ? new Date(Date.now() + patch.ttlMinutes * 60_000).toISOString()
+        : null
+  }
+  if (patch.rateLimitPerMin !== undefined) t.rateLimitPerMin = patch.rateLimitPerMin || null
+  if (patch.allowedOps !== undefined && patch.allowedOps.length > 0) {
+    t.allowedOps = patch.allowedOps
+  }
+  if (patch.maxValueLength !== undefined) t.maxValueLength = patch.maxValueLength || null
+  if (patch.incrMin !== undefined) t.incrMin = patch.incrMin
+  if (patch.incrMax !== undefined) t.incrMax = patch.incrMax
+  if (patch.ipAllowlist !== undefined) {
+    t.ipAllowlist = patch.ipAllowlist && patch.ipAllowlist.length > 0 ? patch.ipAllowlist : null
+  }
+  if (patch.revoked !== undefined) {
+    t.revoked = patch.revoked
+    t.revokedAt = patch.revoked ? new Date().toISOString() : null
+  }
   saveToDisk()
   scheduleAccountSyncForDbUser(dbUserId)
   return t
 }
 
 /**
- * Validate + consume a share-token request. Returns either the token record
- * (valid, allowed) or a reason string for the caller to turn into an HTTP error.
- *
- * Checks: existence, revocation, expiry, mode permission, rate limit.
- * Mutates lastUsedAt on success.
+ * Rotate a token's secret: new plaintext + hash, same record/permissions.
+ * The old token string stops working immediately (its hash leaves the index).
+ * Returns the new plaintext — shown once, never stored.
  */
-export function resolveShareToken(
+export function regenerateShareToken(
+  dbUserId: string,
+  id: string,
+): { record: ShareTokenRecord; token: string } | null {
+  const t = findShareTokenById(dbUserId, id)
+  if (!t) return null
+  const token = generateShareToken()
+  t.tokenHash = hashShareToken(token)
+  t.tokenPrefix = token.slice(0, 10)
+  t.revoked = false // regeneration implies re-activation
+  t.revokedAt = null
+  t.useCount = 0
+  markShareIndexDirty()
+  ensureShareTokenIndex()
+  saveToDisk()
+  scheduleAccountSyncForDbUser(dbUserId)
+  return { record: t, token }
+}
+
+/** Hard-delete a token record (vs revoke, which keeps it listed). */
+export function deleteShareTokenRecord(dbUserId: string, id: string): ShareTokenRecord | null {
+  const idx = store.shareTokens.findIndex((t) => t.id === id && t.userId === dbUserId)
+  if (idx === -1) return null
+  const [removed] = store.shareTokens.splice(idx, 1)
+  markShareIndexDirty()
+  saveToDisk()
+  scheduleAccountSyncForDbUser(dbUserId)
+  return removed
+}
+
+export function revokeShareToken(dbUserId: string, id: string): ShareTokenRecord | null {
+  const t = findShareTokenById(dbUserId, id)
+  if (!t) return null
+  t.revoked = true
+  t.revokedAt = new Date().toISOString()
+  saveToDisk()
+  scheduleAccountSyncForDbUser(dbUserId)
+  return t
+}
+
+/** Computed lifecycle status for lists/UI. */
+export function shareTokenStatus(t: ShareTokenRecord): 'active' | 'expired' | 'revoked' {
+  if (t.revoked) return 'revoked'
+  if (t.expiresAt && new Date(t.expiresAt).getTime() < Date.now()) return 'expired'
+  return 'active'
+}
+
+export interface ResolveShareTokenOk {
+  ok: true
+  record: ShareTokenRecord
+}
+export interface ResolveShareTokenErr {
+  ok: false
+  reason: string
+  status: number
+}
+
+/**
+ * Validate a share-token request for a NEEDED PERMISSION. O(1) hash lookup,
+ * cold-instance hunt on miss, revocation/expiry/IP-allowlist/permission/rate
+ * checks, in-memory usage (no disk write).
+ */
+export async function resolveShareToken(
   token: string,
   ip: string,
-  requiredMode: 'read' | 'write',
-): { ok: true; record: ShareTokenRecord } | { ok: false; reason: string; status: number } {
-  const rec = store.shareTokens.find((t) => t.token === token)
-  if (!rec || rec.revoked) {
-    return { ok: false, reason: 'Invalid or revoked share token.', status: 404 }
+  needed: ShareTokenPermission,
+): Promise<ResolveShareTokenOk | ResolveShareTokenErr> {
+  const tokenHash = hashShareToken(token)
+  ensureShareTokenIndex()
+  let rec = shareTokenIndex.get(tokenHash) ?? undefined
+  if (!rec) {
+    rec = (await huntShareToken(tokenHash)) ?? undefined
+    if (!rec) {
+      return { ok: false, reason: 'Invalid or revoked share token.', status: 404 }
+    }
+  }
+  if (rec.revoked) {
+    return { ok: false, reason: 'This share token has been revoked.', status: 404 }
   }
   if (rec.expiresAt && new Date(rec.expiresAt).getTime() < Date.now()) {
     return { ok: false, reason: 'This share token has expired.', status: 410 }
   }
-  const canRead = rec.mode === 'read' || rec.mode === 'readwrite'
-  const canWrite = rec.mode === 'write' || rec.mode === 'readwrite'
-  if (requiredMode === 'read' && !canRead) {
-    return { ok: false, reason: 'This token is write-only.', status: 403 }
+  if (rec.ipAllowlist && rec.ipAllowlist.length > 0 && !rec.ipAllowlist.includes(ip)) {
+    return { ok: false, reason: `IP ${ip} is not allowlisted for this token.`, status: 403 }
   }
-  if (requiredMode === 'write' && !canWrite) {
-    return { ok: false, reason: 'This token is read-only.', status: 403 }
+  if (!shareTokenAllows(rec.permissions, needed)) {
+    return { ok: false, reason: `This token does not grant "${needed}".`, status: 403 }
   }
-  if (!checkRateLimit(rec.token, ip, rec.rateLimitPerMin)) {
+  if (!checkRateLimit(rec.id, ip, rec.rateLimitPerMin)) {
     return {
       ok: false,
       reason: `Rate limit exceeded (${rec.rateLimitPerMin} req/min). Try again shortly.`,
       status: 429,
     }
   }
-  rec.lastUsedAt = new Date().toISOString()
-  saveToDisk()
+  recordShareUse(rec.id)
   return { ok: true, record: rec }
+}
+
+/** Resolve the (collection, key) a token request targets, honoring scope. */
+export function shareTargetFor(
+  rec: ShareTokenRecord,
+  query: { collection?: string | null; key?: string | null },
+): { collection: string; key: string } | { error: string } {
+  if (rec.scope === 'key') {
+    return { collection: rec.collection, key: rec.key }
+  }
+  const key = (query.key ?? '').trim()
+  if (!key) {
+    return {
+      error: `This token is ${rec.scope}-scoped — pass ?key=<target key>${rec.scope === 'account' ? '&collection=<collection>' : ''}.`,
+    }
+  }
+  if (rec.scope === 'collection') {
+    return { collection: rec.collection, key }
+  }
+  // Account scope: the collection MUST come from the query.
+  const collection = (query.collection ?? '').trim()
+  if (!collection) {
+    return { error: 'This token is account-scoped — pass ?collection=<collection>&key=<key>.' }
+  }
+  return { collection, key }
 }
 
 /** Public-safe projection of a share token (never leaks beyond what's needed). */
 export function publicShareTokenView(t: ShareTokenRecord, origin: string) {
   return {
     id: t.id,
-    token: t.token,
+    /** Display prefix only — the plaintext is not stored (hashed at rest). */
+    tokenPrefix: t.tokenPrefix,
+    scope: t.scope,
     collection: t.collection,
     key: t.key,
+    permissions: t.permissions,
     mode: t.mode,
     label: t.label,
+    status: shareTokenStatus(t),
     expiresAt: t.expiresAt,
     rateLimitPerMin: t.rateLimitPerMin,
     allowedOps: t.allowedOps,
     maxValueLength: t.maxValueLength,
     incrMin: t.incrMin,
     incrMax: t.incrMax,
+    ipAllowlist: t.ipAllowlist ?? null,
     createdAt: t.createdAt,
     lastUsedAt: t.lastUsedAt,
+    useCount: t.useCount ?? 0,
     revoked: t.revoked,
-    readUrl: `${origin}/v1/share/${t.token}`,
-    writeUrl: `${origin}/v1/write/${t.token}`,
+    revokedAt: t.revokedAt ?? null,
+    readUrl: `${origin}/v1/share/${t.tokenPrefix}…`,
+    writeUrl: `${origin}/v1/write/${t.tokenPrefix}…`,
   }
 }
 

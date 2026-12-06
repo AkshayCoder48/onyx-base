@@ -91,6 +91,42 @@ any sidecar. Full details: [docs/v8-fusion.md](docs/v8-fusion.md).
   dataset loads plus 100k individually-timed operations with CSV exports and
   percentile reports (results in `scripts/perf/results/`).
 
+### V8 Fusion V3 — the developer-database revamp
+
+- **Share tokens, rebuilt** (the system was unreliable): tokens are 192-bit
+  random strings stored as **SHA-256 hashes** (plaintext shown exactly once
+  at mint/rotate), resolved through an **O(1) hash index** with a bounded
+  **cold-instance recovery hunt** (no more random multi-instance 404s),
+  and per-use **disk writes are gone** (usage is in-memory + 10s-debounced).
+  Scopes: one key, a whole table, or the whole account. Granular
+  permissions: read / write / update / delete / upload / download /
+  manageCollections / full. Plus TTL, per-IP rate limit, **IP allowlist**,
+  rename, edit, revoke/activate, **regenerate** (old string dies instantly),
+  hard delete, and a usage/last-used dashboard.
+- **Key TTL + auto-expiry**: `ttlMinutes` on any write; expired keys read
+  as missing immediately and are reclaimed by `POST /api/v1/maintenance/sweep`
+  (or the bot's `/sweep`).
+- **Version history + restore**: every value change pushes the previous value
+  onto a capped (10) per-key ring — `GET /api/v1/history`, restore any
+  version with `POST /api/v1/history`.
+- **Tags + search**: tag keys on write (`tags: ["prod"]`), then search by
+  text, tag or collection: `GET /api/v1/search?q=…&tag=…`.
+- **Bulk operations**: `POST /api/v1/bulk` — up to 1000 mixed set/del ops,
+  ONE durability gate.
+- **Backups**: `POST /api/v1/backups` snapshots the whole account as one
+  gzipped Telegram document (registry + retention of 10); list + restore
+  (merge or replace) via `/api/v1/backups` and `/api/v1/backups/:id/restore`.
+- **Webhooks / triggers**: `POST /api/v1/webhooks` — HMAC-SHA256-signed
+  callbacks (2 retries) on `record.set`, `record.delete`, `file.upload`,
+  `token.use`, `token.revoke`, `backup.create/restore`; capped delivery log
+  + test-fire from the dashboard.
+- **Telegram = a full database console**: the bot now ships `/search`,
+  `/ttl`, `/history` + `/restore`, `/backup`, `/backups`, `/restorebackup`,
+  `/sweep`, `/tokens`, `/revoke` next to the existing `/set /get /del /list
+  /collections /stats /files` — same engine, same durability.
+- **Dashboard**: new dedicated **Share Tokens** and **Webhooks** sections
+  (one-time secrets, permission editing, usage stats, delivery log).
+
 <div align="center">
 
 <p align="center"><img src="docs/diagrams/architecture-overview.svg" alt="Architecture overview" width="820"></p>
@@ -172,20 +208,19 @@ curl -X POST https://onyx.example.com/v1/set \
 
 ### Share Token — `st_…`
 
-A public, scoped, rate-limited, expiring, revocable credential that wraps
-exactly one `(collection, key)` pair. Safe to embed in source-visible HTML
+A public, scoped, permission-checked, rate-limited, expiring, revocable
+credential (V3: hashed at rest). Safe to embed in source-visible HTML
 (CodePen, static sites, browser extensions).
 
-| Property | Value |
 |:---|:---|
-| **Format** | `st_<28 hex>` |
-| **Minted** | Dashboard → **Public Share** tab (`POST /api/dashboard/share-tokens`). Choose mode (`read` / `write` / `readwrite`), allowed ops, rate limit, and TTL. |
-| **Scope** | One `(collection, key)` pair. A read token can only read that one key; a write token can only mutate that one key. It cannot touch anything else in your account. |
-| **Lifetime** | Optional TTL (in minutes). No TTL = never expires. Rate-limited per IP, per minute (default 30). Revoke at any time. |
-| **Revocation** | Revoke instantly from the Public Share tab (`DELETE /api/dashboard/share-tokens/:id`). The public URL returns 404 on the very next request. Cannot be undone — create a new token and update your HTML. |
-| **Modes** | `read` (`GET /v1/share/:token`), `write` (`POST /v1/write/:token`), `readwrite` (both endpoints work). |
-| **Write options** | `allowedOps` (`set` / `incr` / `append`), `maxValueLength` (bytes, default 4096), `incrMin` / `incrMax` (clamp `incr` results). |
-| **URLs** | Each token comes with copy-paste-ready `readUrl` and `writeUrl`. |
+| **Format** | `st_<32 base64url>` (192-bit random). Stored as a SHA-256 hash — the plaintext is shown exactly once at mint/rotate time. |
+| **Minted** | Dashboard → **Share Tokens** section (`POST /api/dashboard/share-tokens`): scope (key / collection / account), permissions, TTL, rate limit, IP allowlist, write-op constraints. |
+| **Scope** | `key`: one `(collection, key)` pair. `collection`: any key in the table (`?key=` selects the target). `account`: any collection (`?collection=&key=`). |
+| **Permissions** | `read`, `write`, `update`, `delete`, `upload`, `download`, `manageCollections`, `full` — enforced per operation on the public endpoints. |
+| **Lifetime** | Optional TTL (minutes). Per-IP rate limit (per minute). Optional IP allowlist. Revoke instantly; regenerate rotates the secret (old string dies immediately). |
+| **Revocation** | Revoke instantly (`PATCH {"revoked":true}` or the dashboard). The public URL returns 404 on the very next request. Rotate with `POST /api/dashboard/share-tokens/:id` to re-activate with a fresh secret. |
+| **Write options** | `allowedOps` (`set` / `incr` / `append` / `del`), `maxValueLength` (bytes), `incrMin` / `incrMax` (clamp `incr` results). |
+| **Endpoints** | Read: `GET /v1/share/:token`. Write: `POST /v1/write/:token` (scoped tokens take `?key=`). Usage + last-used tracked per instance. |
 
 ```bash
 # Read token (mode: read) — public, no auth header
