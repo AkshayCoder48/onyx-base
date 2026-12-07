@@ -114,6 +114,16 @@ const HELP = [
   '/tokens — share tokens + status + usage',
   '/revoke <prefix> — revoke a share token instantly',
   '',
+  'Knowledge (Recall):',
+  '/spaces — list knowledge spaces',
+  '/addknowledge <space> <text…> — add a text document to a space',
+  '/searchknowledge <space> <query…> — search indexed knowledge',
+  '/knowledgeinfo <space> — space stats (docs, chunks, mode)',
+  '',
+  'Fusion tools:',
+  '/paste <title> | <content> — save a snippet',
+  '/vault — list sealed secrets (masked)',
+  '',
   'Bind first with /auth using a kv_live_… (or onyxbase_…) key from the dashboard.',
 ].join('\n')
 
@@ -475,6 +485,139 @@ export async function POST(req: NextRequest) {
       return new Response(null, { status: 200 })
     }
 
+    // ── V8 Fusion: Recall knowledge commands ─────────────────────────────
+    if (cmd === '/spaces' || cmd === 'spaces') {
+      const recall = await import('@/lib/fusion/recall')
+      const spaces = await recall.listSpaces(user)
+      if (spaces.length === 0) {
+        void reply('No knowledge spaces yet. Create one from the dashboard (Knowledge → Recall).')
+        return new Response(null, { status: 200 })
+      }
+      void reply(
+        `${spaces.length} space(s):\n` +
+          spaces
+            .slice(0, 15)
+            .map((s) => `${s.name} · ${s.docCount} docs · ${s.chunkCount} chunks · ${s.searchMode}`)
+            .join('\n'),
+      )
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/knowledgeinfo' || cmd === 'knowledgeinfo') {
+      const name = rest.split(/\s+/)[0]
+      if (!name) {
+        void reply('Usage: /knowledgeinfo <space-name>')
+        return new Response(null, { status: 200 })
+      }
+      const recall = await import('@/lib/fusion/recall')
+      const spaces = await recall.listSpaces(user)
+      const space = spaces.find((x) => x.name.toLowerCase() === name.toLowerCase())
+      if (!space) {
+        void reply(`No space named "${name}". See /spaces.`)
+        return new Response(null, { status: 200 })
+      }
+      const docs = await recall.listDocuments(user, space.id)
+      const indexed = docs.filter((d) => d.status === 'indexed').length
+      const failed = docs.filter((d) => d.status === 'failed' || d.status === 'unsupported').length
+      void reply(
+        `Space "${space.name}" (${space.id})\nDocuments: ${docs.length} (${indexed} indexed, ${failed} failed)\nChunks: ${space.chunkCount}\nSearch mode: ${space.searchMode}\nAdvanced config lives in the dashboard.`,
+      )
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/addknowledge' || cmd === 'addknowledge') {
+      const spaceIdx = rest.indexOf(' ')
+      if (spaceIdx === -1) {
+        void reply('Usage: /addknowledge <space-name> <text document…>')
+        return new Response(null, { status: 200 })
+      }
+      const name = rest.slice(0, spaceIdx)
+      const text = rest.slice(spaceIdx + 1).trim()
+      if (!text) {
+        void reply('Usage: /addknowledge <space-name> <text document…>')
+        return new Response(null, { status: 200 })
+      }
+      const recall = await import('@/lib/fusion/recall')
+      const spaces = await recall.listSpaces(user)
+      const space = spaces.find((x) => x.name.toLowerCase() === name.toLowerCase())
+      if (!space) {
+        void reply(`No space named "${name}". Create it in the dashboard first (Knowledge → Recall), then /addknowledge here.`)
+        return new Response(null, { status: 200 })
+      }
+      const doc = await recall.ingestDocument(user, space, {
+        filename: `telegram-${Date.now().toString(36)}.txt`,
+        text,
+        source: 'telegram',
+      })
+      if ('error' in doc) {
+        void reply(`Ingest failed: ${doc.error}`)
+        return new Response(null, { status: 200 })
+      }
+      const saved = doc as import('@/lib/fusion/recall').KnowledgeDoc
+      void reply(
+        `Added to "${space.name}" — document ${saved.id}${saved.status === 'indexed' ? `, indexed into ${saved.chunkCount} chunk(s)` : `, status: ${saved.status}`}. Searchable immediately.`,
+      )
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/searchknowledge' || cmd === 'searchknowledge') {
+      const spaceIdx = rest.indexOf(' ')
+      if (spaceIdx === -1) {
+        void reply('Usage: /searchknowledge <space-name> <query…>')
+        return new Response(null, { status: 200 })
+      }
+      const name = rest.slice(0, spaceIdx)
+      const query = rest.slice(spaceIdx + 1).trim()
+      const recall = await import('@/lib/fusion/recall')
+      const spaces = await recall.listSpaces(user)
+      const space = spaces.find((x) => x.name.toLowerCase() === name.toLowerCase())
+      if (!space) {
+        void reply(`No space named "${name}". See /spaces.`)
+        return new Response(null, { status: 200 })
+      }
+      const r = await recall.searchKnowledge(user, space, { query, limit: 5 })
+      if (r.results.length === 0) {
+        void reply(`No matches in "${space.name}" for "${query}".`)
+        return new Response(null, { status: 200 })
+      }
+      const lines = r.results.map(
+        (hit) => `${hit.filename}${hit.page ? ` p.${hit.page}` : ''}${hit.heading ? ` § ${hit.heading}` : ''} · score ${hit.score}\n${hit.content.slice(0, 200)}…`,
+      )
+      void reply(`${r.results.length} result(s) from "${space.name}" (${r.mode} mode):\n\n${lines.join('\n\n')}`)
+      return new Response(null, { status: 200 })
+    }
+
+    // ── V8 Fusion: Paste + Vault ──────────────────────────────────────────
+    if (cmd === '/paste' || cmd === 'paste') {
+      const sep = rest.indexOf('|')
+      const title = sep === -1 ? `telegram-${Date.now().toString(36)}` : rest.slice(0, sep).trim()
+      const content = sep === -1 ? rest : rest.slice(sep + 1).trim()
+      if (!content.trim()) {
+        void reply('Usage: /paste <title> | <content> (or just /paste <content>)')
+        return new Response(null, { status: 200 })
+      }
+      const paste = await import('@/lib/fusion/paste')
+      const r = await paste.createPaste(user, { title, content, isPublic: false })
+      if (!r.ok) {
+        void reply(`Paste failed: ${r.error}`)
+        return new Response(null, { status: 200 })
+      }
+      void reply(`Snippet saved: ${r.paste.title} (${Buffer.byteLength(r.paste.content, 'utf-8')} bytes, private). Manage and share it from the dashboard (Tools → Paste).`)
+      return new Response(null, { status: 200 })
+    }
+
+    if (cmd === '/vault' || cmd === 'vault') {
+      const vault = await import('@/lib/fusion/vault')
+      const secrets = await vault.listVault(user)
+      if (secrets.length === 0) {
+        void reply('Vault is empty. Seal secrets from the dashboard (Tools → Vault) — values are AES-GCM encrypted at rest.')
+        return new Response(null, { status: 200 })
+      }
+      const lines = secrets.slice(0, 20).map((s) => `${s.name} · ${s.group} · ${s.masked} · updated ${s.updatedAt.slice(0, 10)}`)
+      void reply(`${secrets.length} secret(s):\n${lines.join('\n')}\nValues never leave the server — reveal them only from the dashboard.`)
+      return new Response(null, { status: 200 })
+    }
+
     void reply('Unknown command. See /help.')
     return new Response(null, { status: 200 })
   } catch (err) {
@@ -496,6 +639,8 @@ export async function GET() {
       '/search', '/ttl', '/history', '/restore',
       '/backup', '/backups', '/restorebackup', '/sweep',
       '/tokens', '/revoke',
+      '/spaces', '/knowledgeinfo', '/addknowledge', '/searchknowledge',
+      '/paste', '/vault',
     ],
   })
 }

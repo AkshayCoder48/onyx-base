@@ -17,6 +17,9 @@ import { AnalyticsView } from './analytics'
 import { PlaygroundView } from './playground'
 import { DocsView } from './docs'
 import { SettingsView } from './settings'
+import { FusionToolsView } from './fusion-tools'
+import { KnowledgeView } from './knowledge'
+import { AiIntelligenceView } from './ai-intelligence'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { useOnyxBase } from '@/lib/store'
 import { useRealtime } from '@/lib/useRealtime'
@@ -118,6 +121,9 @@ export function DashboardShell() {
                 {view === 'keys' && <KeysView />}
                 {view === 'storage' && <CloudStorageView />}
                 {view === 'storage-usage' && <UsageView />}
+                {view === 'tools' && <FusionToolsView />}
+                {view === 'knowledge' && <KnowledgeView />}
+                {view === 'ai' && <AiIntelligenceView />}
                 {view === 'api-keys' && <ApiKeysView />}
                 {view === 'share-tokens' && <ShareTokensView />}
                 {view === 'webhooks' && <WebhooksView />}

@@ -4,7 +4,6 @@ import { useEffect } from 'react'
 import {
   LayoutDashboard,
   Table2,
-  FolderTree,
   KeyRound,
   HardDrive,
   Gauge,
@@ -19,6 +18,9 @@ import {
   ShieldCheck,
   Blocks,
   Activity,
+  Wrench,
+  Brain,
+  Sparkles,
 } from 'lucide-react'
 import { useOnyxBase, type ViewKey, type SettingsTab } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -67,6 +69,18 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'storage', label: 'Files', icon: HardDrive },
       { key: 'storage-usage', label: 'Usage', icon: Gauge },
     ],
+  },
+  {
+    group: 'Tools',
+    items: [{ key: 'tools', label: 'Fusion Tools', icon: Wrench }],
+  },
+  {
+    group: 'Knowledge',
+    items: [{ key: 'knowledge', label: 'Recall', icon: Brain }],
+  },
+  {
+    group: 'AI',
+    items: [{ key: 'ai', label: 'AI & Intelligence', icon: Sparkles }],
   },
   {
     group: 'Developer',

@@ -24,6 +24,9 @@ export type ViewKey =
   | 'keys'
   | 'storage'
   | 'storage-usage'
+  | 'tools'
+  | 'knowledge'
+  | 'ai'
   | 'api-keys'
   | 'share-tokens'
   | 'webhooks'
@@ -196,6 +199,7 @@ export const useOnyxBase = create<OnyxBaseState>()(
         }
         if (state.activeView !== undefined && ![
           'overview', 'database', 'collections', 'keys', 'storage', 'storage-usage',
+          'tools', 'knowledge', 'ai',
           'api-keys', 'docs', 'playground', 'analytics', 'logs', 'settings',
         ].includes(state.activeView as string)) {
           state.activeView = 'overview'

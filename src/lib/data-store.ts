@@ -5129,6 +5129,53 @@ export function markFileLinkRevoked(dbUserId: string, id: string): FileRecord | 
   return f
 }
 
+/**
+ * V8 Fusion — Transfer: move a file's record to another bucket. Metadata-only
+ * (the Telegram document stays exactly where it is; only the bucket label on
+ * the record changes). Returns the updated record, or null when the file is
+ * not owned by this account.
+ */
+export function updateFileBucket(dbUserId: string, id: string, bucket: string | null): FileRecord | null {
+  const f = store.files.find((x) => x.id === id && x.userId === dbUserId)
+  if (!f) return null
+  f.bucket = bucket
+  f.updatedAt = new Date().toISOString()
+  saveToDisk()
+  scheduleAccountSyncForDbUser(dbUserId)
+  return f
+}
+
+/**
+ * V8 Fusion — Chronicle: swing a file's storage references to another
+ * Telegram document (a restored version). Used by version restore; the old
+ * document is NOT deleted (the version chain may still reference it).
+ */
+export function updateFileStorageRef(
+  dbUserId: string,
+  id: string,
+  refs: {
+    telegramFileId: string
+    telegramMessageId: number | null
+    telegramFileUniqueId?: string | null
+    size?: number
+    fileName?: string
+    botApiBaseUrl?: string | null
+  },
+): FileRecord | null {
+  const f = store.files.find((x) => x.id === id && x.userId === dbUserId)
+  if (!f) return null
+  f.telegramFileId = refs.telegramFileId
+  f.telegramMessageId = refs.telegramMessageId
+  if (refs.telegramFileUniqueId) f.telegramFileUniqueId = refs.telegramFileUniqueId
+  if (refs.size !== undefined) f.size = refs.size
+  if (refs.fileName) f.fileName = refs.fileName
+  f.botApiBaseUrl = refs.botApiBaseUrl ?? null
+  f.updatedAt = new Date().toISOString()
+  saveToDisk()
+  scheduleAccountSyncForDbUser(dbUserId)
+  return f
+}
+
 /** Count + total bytes for a user's files (used by the dashboard stats). */
 export function countFiles(dbUserId: string): { count: number; bytes: number } {
   const userFiles = store.files.filter((f) => f.userId === dbUserId)
