@@ -2129,21 +2129,17 @@ registerV8StoreAdapter({
     return makeV8DocIo(userId)
   },
   async collectMigrationRecords(userId) {
-    // Migration source: the union of EVERY local source — the V8 engine's OWN
-    // live content FIRST (a re-run migration must never clobber newer
-    // in-memory writes with older sources — the shrink bug), the legacy V7
-    // engine's FULL scan (transient), and store.records leftovers.
+    // Migration source: the union of EVERY local source — the legacy V7
+    // engine's FULL scan (transient) and store.records leftovers FIRST, the
+    // V8 engine's OWN live content LAST. Order is authority: a Map's LAST set
+    // of a key wins, so the V8 engine — the LIVE in-memory state including
+    // writes that landed mid-migration — has FINAL say. (The reverse order let
+    // a stale legacy row clobber a just-written value: re-run migration
+    // attempts re-imported `dark` over a live `light` write — the
+    // read-after-update staleness bug.)
     const db = dbUserIdForAccount(userId)
     if (!db) return []
     const map = new Map<string, RecordEntry>()
-    const v8 = v8Engines.get(db)?.engine ?? null
-    if (v8) {
-      try {
-        for (const r of v8.scanSync()) map.set(`${r.collection}|${r.key}`, r)
-      } catch {
-        /* best-effort union */
-      }
-    }
     const v7 = v7Engines.get(db)?.engine ?? null
     let records: RecordEntry[] = []
     try {
@@ -2155,6 +2151,14 @@ registerV8StoreAdapter({
     for (const r of store.records) {
       if (r.userId !== db) continue
       map.set(`${r.collection}|${r.key}`, r)
+    }
+    const v8 = v8Engines.get(db)?.engine ?? null
+    if (v8) {
+      try {
+        for (const r of v8.scanSync()) map.set(`${r.collection}|${r.key}`, r)
+      } catch {
+        /* best-effort union — legacy sources alone still migrate */
+      }
     }
     return [...map.values()]
   },

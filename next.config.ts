@@ -2,6 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Native-backed DB clients must stay real Node externals — Turbopack's
+  // chunked external resolution could not load `@libsql/client` at runtime
+  // (every /api/v5 route 500'd with "Failed to load external module
+  // @libsql/client-<hash>" in dev). serverExternalPackages makes the server
+  // require() it straight from node_modules in every mode.
+  serverExternalPackages: ["@libsql/client"],
   typescript: {
     ignoreBuildErrors: true,
   },

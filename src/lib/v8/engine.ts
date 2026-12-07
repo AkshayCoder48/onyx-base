@@ -608,6 +608,19 @@ export class V8FusionEngine {
         )
       } else {
         const prevBytes = st.entries ? stateBytes(st) : 0
+        // LATE-WRITE GUARD: a put() during a rival build/upload window mutates
+        // the PREVIOUS live map in place; installing a different map object
+        // here would orphan that write (its value rides only the old object).
+        // Overlay ops that did NOT ride THIS build (missing from the fold, or
+        // folded a different record identity) are still unflushed — re-apply
+        // them onto the installed map so memory keeps read-your-writes while
+        // the overlay flushes them on the next round.
+        for (const [k, rec] of st.pendingUpserts) {
+          if (!fold || fold.upserts.get(k) !== rec) entries.set(k, rec)
+        }
+        for (const k of st.pendingDeletes) {
+          if (!fold || !fold.deletes.has(k)) entries.delete(k)
+        }
         st.entries = entries
         let b = 0
         for (const r of entries.values()) b += entryBytes(r)

@@ -916,7 +916,7 @@ export async function sendAndPinFullState(
 // message stays in the chat history and `fetchPinnedManifest` (V3 path) is
 // kept working as a fallback if the V4 index is ever lost.
 
-/** Marker for the V4 pinned account index. */
+/** Marker for the V4 pinned account index (legacy read-only). */
 const ACCOUNT_INDEX_MARKER = 'CLOUDKV_ACCOUNT_INDEX_V4'
 
 /** Accept every account-index wire version (V4 legacy, legacy V6, V7 Ignis, V8 Fusion). */
@@ -924,11 +924,28 @@ function isIndexVersion(v: unknown): boolean {
   return v === 4 || v === 6 || v === 7 || v === 8
 }
 
-/** Marker for the legacy V6 pinned account index (inline mode). */
+/** Marker for the legacy V6 pinned account index (legacy read-only). */
 const ACCOUNT_INDEX_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_V6'
 
-/** Caption marker for the full index DOCUMENT in ref mode. */
+/** Caption marker for the legacy V6 full index DOCUMENT in ref mode (legacy read-only). */
 const ACCOUNT_INDEX_DOC_MARKER_V6 = 'CLOUDKV_ACCOUNT_INDEX_DOC_V6'
+
+// ─── V8 marker generation (CURRENT writer) ─────────────────────────────────
+// Wire-marker generations, in order:
+//   CLOUDKV_ACCOUNT_INDEX_V4        — V4 era (legacy pin, read-only)
+//   CLOUDKV_ACCOUNT_INDEX_V6 / _DOC_V6 + onyxbase-v6-index.json.gz — V6 era
+//   ONYXBASE_ACCOUNT_INDEX_V8 / _DOC_V8 + onyxbase-v8-index.json.gz — CURRENT
+// Old markers remain READABLE forever (pins written by older deployments must
+// keep parsing — dual-marker read compat, zero migration); only WRITES move to
+// the V8 names so the chat no longer shows "v6 architecture" files on every
+// index pin. The payload under every marker is the same AccountIndex JSON
+// (version 8 entries, format 8 accounts for V8 Fusion).
+
+/** Marker for the V8 pinned account index (inline mode) — current writer. */
+const ACCOUNT_INDEX_MARKER_V8 = 'ONYXBASE_ACCOUNT_INDEX_V8'
+
+/** Caption marker for the full index DOCUMENT in ref mode — current writer. */
+const ACCOUNT_INDEX_DOC_MARKER_V8 = 'ONYXBASE_ACCOUNT_INDEX_DOC_V8'
 
 /** Caption marker for V7 'Ignis' LSM segment documents (binary SSTables). */
 export const V7_SEGMENT_MARKER = 'CLOUDKV_V7_IGNIS_SEGMENT'
@@ -1294,6 +1311,16 @@ export async function fetchAccountIndex(
     }
 
     const parseIndexText = (raw: string): AccountIndex | null => {
+      // Dual-marker read compat: current V8 writer first, then every legacy
+      // generation (V6, V4) — pins written by older deployments keep parsing.
+      if (raw.startsWith(ACCOUNT_INDEX_MARKER_V8)) {
+        const json = raw.slice(ACCOUNT_INDEX_MARKER_V8.length).trim()
+        try {
+          return JSON.parse(json) as AccountIndex
+        } catch {
+          return null
+        }
+      }
       if (raw.startsWith(ACCOUNT_INDEX_MARKER_V6)) {
         const json = raw.slice(ACCOUNT_INDEX_MARKER_V6.length).trim()
         try {
@@ -1553,12 +1580,12 @@ export async function pinAccountIndex(
   return withIndexPinLock(async () => {
     let text: string
     const body = JSON.stringify(index)
-    if (body.length + ACCOUNT_INDEX_MARKER_V6.length > INDEX_INLINE_CHAR_BUDGET) {
+    if (body.length + ACCOUNT_INDEX_MARKER_V8.length > INDEX_INLINE_CHAR_BUDGET) {
       // REF MODE: upload the full index as a document, pin the pointer.
       const sent = await sendGzippedJsonDocument(
         body,
-        'onyxbase-v6-index.json.gz',
-        ACCOUNT_INDEX_DOC_MARKER_V6,
+        'onyxbase-v8-index.json.gz',
+        ACCOUNT_INDEX_DOC_MARKER_V8,
         chatIdOverride,
         botTokenOverride,
         botApiBaseUrlOverride,
@@ -1570,17 +1597,19 @@ export async function pinAccountIndex(
       const pointer: AccountIndex = {
         cloudkv: true,
         kind: 'account-index',
-        version: 6,
+        version: 8,
         mode: 'ref',
         exportedAt: index.exportedAt,
         indexFileId: sent.fileId,
         indexMessageId: sent.messageId,
         accounts: {},
       }
-      text = `${ACCOUNT_INDEX_MARKER_V6}\n${JSON.stringify(pointer)}`
+      text = `${ACCOUNT_INDEX_MARKER_V8}\n${JSON.stringify(pointer)}`
     } else {
       // INLINE MODE (small indexes stay a single cheap text pin).
-      const marker = index.version >= 6 ? ACCOUNT_INDEX_MARKER_V6 : ACCOUNT_INDEX_MARKER
+      // V4-era payloads keep their legacy marker (never rewrite history);
+      // every current generation (V6+/V8) writes the V8 marker.
+      const marker = index.version >= 6 ? ACCOUNT_INDEX_MARKER_V8 : ACCOUNT_INDEX_MARKER
       const inline: AccountIndex = { ...index, mode: 'inline' }
       delete (inline as Partial<AccountIndex>).indexFileId
       delete (inline as Partial<AccountIndex>).indexMessageId
@@ -1617,7 +1646,9 @@ export async function pinAccountIndex(
       const pinnedIsOurIndex =
         !!pinned &&
         !!pinnedText &&
-        (pinnedText.startsWith(ACCOUNT_INDEX_MARKER_V6) || pinnedText.startsWith(ACCOUNT_INDEX_MARKER))
+        (pinnedText.startsWith(ACCOUNT_INDEX_MARKER_V8) ||
+          pinnedText.startsWith(ACCOUNT_INDEX_MARKER_V6) ||
+          pinnedText.startsWith(ACCOUNT_INDEX_MARKER))
       if (pinnedIsOurIndex && pinned) {
         const editData = await postBotJson(`${apiBase}/editMessageText`, {
           chat_id: chatId,
