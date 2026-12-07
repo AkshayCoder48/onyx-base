@@ -37,7 +37,7 @@ export const POST = withApiHandler({
       if (op === 'list') return ctx.ok({ versions: await listFileVersions(user, String(body.fileId ?? '')) })
       if (op === 'restore') {
         const r = await restoreFileVersion(user, String(body.versionId ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ restored: true })
       }
       if (op === 'delete-version') {
@@ -95,12 +95,12 @@ export const POST = withApiHandler({
       const recycle = await import('@/lib/fusion/recycle')
       if (op === 'file') {
         const r = await recycle.recycleFile(user, String(body.fileId ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ recycled: true })
       }
       if (op === 'key') {
         const r = await recycle.recycleKey(user, String(body.collection ?? ''), String(body.key ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ recycled: true })
       }
       if (op === 'list') {
@@ -112,12 +112,12 @@ export const POST = withApiHandler({
       }
       if (op === 'restore') {
         const r = await recycle.restoreRecycleItem(user, String(body.id ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ restored: r.restored })
       }
       if (op === 'purge') {
         const r = await recycle.purgeRecycleItem(user, String(body.id ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ purged: true })
       }
       if (op === 'sweep') return ctx.ok({ purged: await recycle.sweepRecycle(user) })

@@ -1204,9 +1204,128 @@ cli/
 └── index.js            # the zero-dependency \`onyx\` CLI
 \`\`\`
 
+
 ---
 
-## 15 · More info
+## 16 · V8 Fusion feature APIs (\`/api/fusion/*\`)
+
+Every Fusion feature is a REST API on the same engine + Bearer auth
+(\`Authorization: Bearer kv_live_…\`). All bodies are JSON unless noted.
+
+### 16.1 · Storage & file tools
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` | \`/api/fusion/inbox\` | Universal file inbox — one view over every incoming source. \`?source=upload\|telegram\|fetch\|alchemy\|compress\` \`&bucket=&q=&limit=&offset=\` |
+| \`POST\` | \`/api/fusion/fetch\` | **Fetch** — import a remote file. Body \`{ url, bucket?, label? }\`. SSRF-guarded (private IPs refused, redirects re-validated, 20 MB cap, timeouts). \`GET\` = import history. |
+| \`POST\` | \`/api/fusion/alchemy\` | **Alchemy** — transform a stored file. Body \`{ fileId, kind: "json-format"|"text-extract"|"checksum", toBucket? }\` → a NEW file id. Raster resize/compress is refused honestly (no native codec bundled). |
+| \`POST\` \`GET\` | \`/api/fusion/sweep\` | **Sweep** — duplicate detection by SHA-256 content hash. Body \`{ bucket? }\`; returns duplicate groups + recoverable bytes. NEVER auto-deletes. |
+| \`POST\` \`GET\` | \`/api/fusion/inspector\` | **Inspector** — read a stored file's text (capped) + validate JSON/CSV/XML/YAML. \`?fileId=&maxBytes=\`. |
+| \`POST\` \`GET\` \`PUT\` | \`/api/fusion/compress\` | **Compress** — create a ZIP \`{ fileIds, name?, toBucket? }\` (\`POST\`), list entries \`?fileId=\` (\`GET\`), extract \`{ fileId, toBucket?, select? }\` (\`PUT\`). Pure-TS deflate; extraction validates paths (no traversal) + caps bombs. |
+| \`POST\` \`GET\` | \`/api/fusion/transfer\` | **Transfer** — move/copy files between buckets. Body \`{ fileIds, toBucket, op: "move"|"copy" }\`. Metadata-only (internal). \`GET\` = job journal. |
+| \`POST\` | \`/api/fusion/host\` | **Host** — serve a stored file as a static asset \`{ fileId, path?, cacheControl?, corsOrigin? }\`. \`GET\` lists hosted; \`DELETE ?fileId=\` unhosts. HTML refused (stored-XSS guard). |
+| \`GET\` \`POST\` \`PUT\` \`DELETE\` | \`/api/fusion/chronicle\` | **Chronicle** — file version chains. List \`?fileId=\`; upload a new version (multipart \`file\`+\`fileId\`+\`label?\`); restore \`{ versionId }\`; delete an old version \`?versionId=\`. |
+| \`POST\` \`GET\` | \`/api/fusion/share\` | **Share** — controlled share links. Create \`{ targetKind: "file"|"paste", targetId, mode: "public"|"password"|"preview-only"|"download-only", password?, ttlMinutes?, maxDownloads? }\` → token. Public URL: \`/share/f/<token>\` (\`?pw=\` for password, \`?dl=1\` to download). |
+| \`GET\` \`POST\` \`PUT\` \`DELETE\` \`PATCH\` | \`/api/fusion/recycle\` | **Recycle** — recoverable deletion. Soft-delete \`{ fileId }\` or \`{ collection, key }\`; list \`?kind=&q=\`; restore \`{ id }\`; purge \`?id=\` (destroys the Telegram document); \`PATCH\` = retention sweep. |
+| \`GET\` \`POST\` | \`/api/fusion/expiry\` | **Expiry** — automatic expiration. Set/clear \`{ fileId, ttlMinutes }\` (null clears). \`GET\` lists active expiry; \`?history=1\` shows states. Read-time enforced. |
+
+### 16.2 · Key & data tools
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` \`POST\` | \`/api/fusion/scout\` | **Scout** — unified search across keys, collections, files, snippets, knowledge. \`?q=&kinds=key,file,paste,knowledge&collection=&bucket=&since=&limit=&offset=\`. \`POST\` body \`{ recent: 1 }\` style alias exists. |
+| \`GET\` | \`/api/fusion/diff\` | **Diff** — \`?collection=&a=<keyA>&b=<keyB>\` line + JSON diff of two keys (\`b\` omitted = vs last version). \`POST { a, b }\` compares two snapshots. |
+| \`GET\` \`POST\` | \`/api/fusion/slice\` | **Slice** — partial key read/edit. Read: \`?collection=&key=&mode=text\|json&start=&end=\` or \`fromLine/toLine\` or \`page/pageSize\` or JSON \`path\`. Edit \`POST { collection, key, op: "text-replace"|"text-append"|"text-delete"|"json-set"|"json-insert"|"json-remove"|"json-append", … }\`; \`expectedUpdatedAt\` → \`409\` on concurrent modification. |
+| \`GET\` \`POST\` \`PUT\` \`DELETE\` | \`/api/fusion/snapshot\` | **Snapshot** — collection snapshots. Create \`{ collection, note? }\`; list \`?collection=\`; restore \`{ id }\` (content-hash verified); PATCH note; DELETE \`?id=\`. |
+| \`GET\` \`POST\` \`PUT\` \`DELETE\` | \`/api/fusion/paste\` | **Paste** — snippets. List; create \`{ title?, language?, content, isPublic?, ttlMinutes? }\` (64 KB cap); read \`?id=\`; update; delete \`?id=\`. |
+| \`POST\` | \`/api/fusion/clipboard\` | **Clipboard** — copyable reference formats \`{ fileId? \| collection+key? \| pasteId? }\` → links + curl snippets. |
+
+### 16.3 · Security tools
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` \`POST\` \`PUT\` \`DELETE\` | \`/api/fusion/vault\` | **Vault** — AES-256-GCM sealed secrets. List (masked) \`?group=\`; seal \`{ name, value, group? }\`; update \`{ name, value?/newName?/newGroup? }\`; reveal \`?reveal=<name>\` (owner only, decrypted once); delete \`?name=\`. Values NEVER appear in lists/logs. |
+
+---
+
+## 17 · Knowledge Base (Recall) APIs
+
+### 17.1 · Management (Bearer auth) — \`/api/fusion/recall/*\`
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` \`POST\` \`PATCH\` \`DELETE\` | \`/api/fusion/recall/spaces\` | Spaces. List (+stats); create \`{ name, description?, chunkSize?, chunkOverlap?, searchMode: "keyword"\|"hybrid", retrievalLimit? }\`; update \`{ id, …fields }\`; delete \`?id=\` (removes docs + chunks). \`?id=\` = one space detail. |
+| \`GET\` \`POST\` \`PUT\` \`PATCH\` \`DELETE\` | \`/api/fusion/recall/documents\` | Documents. List \`?space=\`; one doc + chunks \`?id=\`; ingest \`POST { spaceId, source: "text"\|"url"\|"file", … }\` (text: \`text+filename?\`; url: SSRF-guarded fetch; file: \`fileId\` reuses stored bytes — no duplicate upload); re-index \`PUT { id }\`; rename \`PATCH { id, name }\`; delete \`?id=\`. |
+| \`GET\` \`POST\` | \`/api/fusion/recall/search\` | Search a space: \`?space=<id>&q=<query>&mode=keyword\|hybrid&limit=\`. Results: \`{ document_id, filename, content, score, page (only when source had pages), heading, chunk_id }\` — full citation metadata. |
+
+### 17.2 · External AI-agent surface — \`/api/recall/*\`
+
+For programmatic agents (the "connect your AI" contract). Auth: \`Authorization: Bearer <api key>\` OR \`X-Share-Token: <read-scoped token>\`.
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` \`POST\` | \`/api/recall/spaces\` | List spaces the credential can reach (read-only projection). |
+| \`GET\` \`POST\` \`DELETE\` | \`/api/recall/documents\` | List \`?space=\`; ingest \`{ spaceId, filename?, text }\` (write); delete \`?id=\`. |
+| \`POST\` | \`/api/recall/search\` | The retrieval endpoint. Body \`{ space_id, query, limit?, search_mode? }\` → \`{ results: [{ document_id, filename, content, score, page, heading, chunk_id }] }\`. Feed results to your own AI as context with citations. |
+
+Recommended agent pattern: mint a read-only share token (Developer → Share
+Tokens), give it to the AI agent, and have the agent POST queries — the
+agent can retrieve knowledge but never write or cross accounts.
+
+---
+
+## 18 · AI Gateway APIs (\`/api/ai/v1/*\`) — OpenAI-compatible
+
+The FreeAIXYZ infrastructure, natively integrated. Multi-provider,
+streaming, tools, health-aware routing. Auth: anonymous works (upstreams
+are keyless + free); an account key is accepted for usage tracking; a
+present-but-invalid key is rejected \`401\`.
+
+| Method | Path | Purpose |
+|:---|:---|:---|
+| \`GET\` | \`/api/ai/v1/models\` | Fleet listing with capabilities (\`streaming\`, \`tools\`, \`vision\`, \`web_search\`, …), family metadata + \`context_window\`. \`?all=true\` adds the underlying provider catalog (debug). |
+| \`POST\` | \`/api/ai/v1/chat/completions\` | Full OpenAI chat-completions: \`model\`, \`messages\`, \`stream\` (SSE deltas), \`tools\` (function calling), sampling params (\`temperature\`, \`top_p\`, \`max_tokens\`, …). Failover across providers; standard error envelope. |
+| \`GET\` | \`/api/ai/v1/providers\` | Provider directory with model counts + health. |
+| \`GET\` | \`/api/ai/v1/status\` | Per-provider + per-model health snapshot (in-memory, cheap). |
+
+\`\`\`bash
+# Works with the OpenAI SDK directly:
+from openai import OpenAI
+client = OpenAI(base_url="https://onyx.example.com/api/ai/v1", api_key="none")
+r = client.chat.completions.create(model="onyx-astra", messages=[{"role": "user", "content": "Hello"}])
+print(r.choices[0].message.content)
+\`\`\`
+
+\`\`\`bash
+# Streaming:
+curl -N -X POST https://onyx.example.com/api/ai/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"onyx-astra","stream":true,"messages":[{"role":"user","content":"count 1 to 5"}]}'
+\`\`\`
+
+---
+
+## 19 · V8 Fusion — the feature architecture (context)
+
+\`\`\`
+src/lib/fusion/         ← feature logic (thin layers over the record engine)
+src/app/api/fusion/*    ← every feature as a REST API (§16-17)
+src/app/api/recall/*    ← the public AI-agent retrieval API (§17.2)
+src/app/api/ai/v1/*     ← OpenAI-compatible AI gateway (§18)
+src/lib/ai/             ← 26 provider adapters + 91-model registry + gateway
+src/app/share/f/[token] ← public share-link file serving (§16.1)
+\`\`\`
+
+One platform, one storage system, two interfaces (website + Telegram bot).
+Every Fusion feature stores data as records in the SAME V8 engine
+(Telegram-backed collections-as-text-files), guarded by the SAME auth
+(account keys + share tokens). No separate app, no second backend, no paid
+dependencies. Honest limits: no OCR (scanned PDFs report it), raster
+resize refused (no native codec), provider health shown as measured.
+
+---
+
+## 20 · More info
 
 - Full endpoint references with cURL / JS / Python / CLI examples: in-app
   **Docs** tab — including the **Single page** tab which renders this very

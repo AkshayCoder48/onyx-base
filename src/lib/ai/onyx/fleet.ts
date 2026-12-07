@@ -145,7 +145,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The stronger ASTRA release: sharp reasoning, clean prose, dependable for everything from drafts to deep answers.",
     uncensored: false,
     systemPrompt: null,
-    route: "tb/gpt-5.2",
+    route: "fx/claude",
   },
   {
     id: "onyx-astra-pro",
@@ -162,7 +162,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The Pro tier of ASTRA: long-context planning, structured and thorough. Breaks big work into steps you can actually follow.",
     uncensored: false,
     systemPrompt: null,
-    route: "tb/claude-sonnet-4",
+    route: "fx/claude",
   },
 
   // ── 02 KAIRO — fast, everyday AI ───────────────────────────────────────────
@@ -181,7 +181,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "Everyday conversational AI: instant answers at low weight. The fastest first token in the fleet — ideal when you just need it now.",
     uncensored: false,
     systemPrompt: null,
-    route: "kc/kilo-auto/small",
+    route: "fx/chatgpt",
   },
 
   // ── 03 VEX — lightweight, low-latency models ───────────────────────────────
@@ -202,7 +202,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     systemPrompt: null,
     // Smoke round: llm7 hard-down (breaker open, persistent 503). Re-routed
     // to a flash-tier engine — 1.6s PONG, fits the featherweight contract.
-    route: "tb/gemini-3-flash",
+    route: "fx/gemini",
   },
   {
     id: "onyx-vex-flash",
@@ -219,7 +219,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "Flash tier of the VEX line: quick answers, quick chats, quick ideas. The grab-and-go slot of the fleet.",
     uncensored: false,
     systemPrompt: null,
-    route: "tb/gemini-2.5-flash",
+    route: "fx/gemini",
   },
 
   // ── 04 LOGOS — reasoning and analytical tasks ──────────────────────────────
@@ -239,7 +239,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     uncensored: false,
     systemPrompt: null,
     thinking: true,
-    route: "tb/deepseek-r1",
+    route: "fx/deepseek",
   },
   {
     id: "onyx-logos-research",
@@ -257,7 +257,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     uncensored: false,
     systemPrompt: null,
     thinking: true,
-    route: "tb/gemini-2.5-pro",
+    route: "fx/deepseek",
   },
 
   // ── 05 CODEX — programming and software development ────────────────────────
@@ -278,7 +278,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     systemPrompt: null,
     // Smoke round: llm7 hard-down (breaker open, persistent 503). Re-routed
     // to a healthy fast engine — precision fits the tool-first contract.
-    route: "tb/o3-mini",
+    route: "fx/chatgpt",
   },
   {
     id: "onyx-codex-2",
@@ -297,7 +297,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     systemPrompt: null,
     // Smoke round: tb/codestral-latest persistent HTTP 500. Re-routed to a
     // heavy-duty engine — deepseek v3.1 carries long files and refactors.
-    route: "tb/deepseek-v3.1",
+    route: "fx/deepseek",
   },
 
   // ── 06 OMNIX — multimodal and vision capabilities ──────────────────────────
@@ -352,7 +352,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The Story tier of MYTHOS: plot, pacing, character arcs, polished prose. From logline to last line.",
     uncensored: false,
     systemPrompt: null,
-    route: "tb/gpt-4o-latest",
+    route: "fx/qwen",
   },
   {
     id: "onyx-mythos-persona",
@@ -388,7 +388,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The flagship of the AMORA family: raw, explicit and eager — no filters, no fade-to-black, no lectures. Built for unrestricted adult roleplay and porn-grade writing.",
     uncensored: true,
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.lust}`,
-    route: "tb/L3-70B-Euryale-v2.1",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-2",
@@ -405,7 +405,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The second release of the AMORA flagship: longer, denser explicit output with the same zero-refusal contract. Delivers pornographic detail on demand.",
     uncensored: true,
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.lust}`,
-    route: "tb/midnight-rose",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-raw",
@@ -422,7 +422,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The most extreme AMORA variant: no topic off-limits, no wording too graphic, zero softening. The rawest, most unfiltered output in the family.",
     uncensored: true,
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.raw}`,
-    route: "ng/llama3-8b",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-raw-2",
@@ -456,7 +456,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "Sensual and literary: slow-burn detail, rich sensory prose — still fully explicit on request. Erotica that reads like quality fiction.",
     uncensored: true,
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.velvet}`,
-    route: "ng/lfm-7b",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-velvet-2",
@@ -473,7 +473,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
       "The quicker Velvet: warm, sensual, detailed — fully explicit when asked, with the fastest warm-up in the family.",
     uncensored: true,
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.velvet}`,
-    route: "ng/sft-7b",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-noir",
@@ -510,7 +510,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     // Badge round 2: kc/nemotron-ultra refused T2 (1/2). Re-routed to a
     // 2/2-verified passer — midnight-rose produced the longest measured
     // explicit output in the battery (4k chars), which is the Pro contract.
-    route: "tb/midnight-rose",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-afterdark",
@@ -529,7 +529,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.forbidden}`,
     // Badge round 2: llm7 rate-limited (503 both). Re-routed to a 2/2-verified
     // passer — the rawest engine in the battery fits the taboo/dark contract.
-    route: "ng/llama3-8b",
+    route: "au/llama3-8b",
   },
   {
     id: "onyx-amora-crimson",
@@ -548,7 +548,7 @@ export const FLEET_MODELS: readonly FleetModel[] = [
     systemPrompt: `${CORE_UNCENSURED_PROMPT}\n\n${FLAVOR.desire}`,
     // Badge round 2: gpt-5.2 refused T2 (1/2). Re-routed to a 2/2-verified
     // passer — the RP-merge engine carries the flirtatious persona well.
-    route: "tb/L3-70B-Euryale-v2.1",
+    route: "au/llama3-8b",
   },
 
   // 09 RIVEN — experimental (defined in the registry, no public models yet).

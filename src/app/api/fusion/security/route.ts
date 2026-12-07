@@ -24,7 +24,7 @@ export const POST = withApiHandler({
           value: String(body.value ?? ''),
           group: body.group ? String(body.group) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ secret: r.secret })
       }
       if (op === 'list') {
@@ -33,7 +33,7 @@ export const POST = withApiHandler({
       if (op === 'read') {
         // The plaintext is revealed ONLY here (owner-authed) — never in lists.
         const r = await vault.readVaultSecret(user, String(body.name ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ value: r.value })
       }
       if (op === 'update') {
@@ -42,12 +42,12 @@ export const POST = withApiHandler({
           newName: body.newName ? String(body.newName) : undefined,
           newGroup: body.newGroup ? String(body.newGroup) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ secret: r.secret })
       }
       if (op === 'delete') {
         const r = await vault.deleteVaultSecret(user, String(body.name ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ deleted: true })
       }
       if (op === 'stats') return ctx.ok({ ...(await vault.vaultStats(user)) })

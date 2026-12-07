@@ -28,7 +28,7 @@ export const POST = withApiHandler({
           bucket: body.bucket ? String(body.bucket) : null,
           label: body.label ? String(body.label) : null,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ file: r.file })
       }
       if (op === 'history') return ctx.ok({ history: await fetchHistory(user) })
@@ -42,7 +42,7 @@ export const POST = withApiHandler({
         const r = await alchemyTransform(user, String(body.fileId ?? ''), { kind }, {
           toBucket: body.toBucket ? String(body.toBucket) : null,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ newFileId: r.newFileId, note: r.note })
       }
     }
@@ -96,7 +96,7 @@ export const POST = withApiHandler({
           toBucket: body.toBucket ? String(body.toBucket) : null,
           name: body.name ? String(body.name) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ archive: { fileId: r.fileId, entries: r.entries, bytes: r.bytes } })
       }
       if (op === 'list') {
@@ -109,7 +109,7 @@ export const POST = withApiHandler({
           toBucket: body.toBucket ? String(body.toBucket) : null,
           select: Array.isArray(body.select) ? (body.select as string[]) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ created: r.created, skipped: r.skipped })
       }
     }
@@ -141,13 +141,13 @@ export const POST = withApiHandler({
           isPublic: body.isPublic !== false,
           ttlMinutes: body.ttlMinutes !== undefined ? Number(body.ttlMinutes) : null,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ paste: { id: r.paste.id, slug: r.paste.slug } })
       }
       if (op === 'list') return ctx.ok({ pastes: await paste.listPastes(user) })
       if (op === 'get') {
         const r = await paste.getPaste(user, String(body.id ?? ''))
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ paste: r.paste })
       }
       if (op === 'update') {
@@ -158,7 +158,7 @@ export const POST = withApiHandler({
           isPublic: body.isPublic !== undefined ? Boolean(body.isPublic) : undefined,
           ttlMinutes: body.ttlMinutes !== undefined ? Number(body.ttlMinutes) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 400)
+        if (!r.ok) return ctx.fail(String(r.error), 400)
         return ctx.ok({ paste: paste.makePasteView(r.paste) })
       }
       if (op === 'delete') return ctx.ok({ deleted: await paste.deletePaste(user, String(body.id ?? '')) })
@@ -194,7 +194,7 @@ export const POST = withApiHandler({
           pageSize: body.pageSize !== undefined ? Number(body.pageSize) : undefined,
           path: body.path ? String(body.path) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, 404)
+        if (!r.ok) return ctx.fail(String(r.error), 404)
         return ctx.ok({ read: r.read })
       }
       if (op === 'edit') {
@@ -210,7 +210,7 @@ export const POST = withApiHandler({
         } as never, {
           expectedUpdatedAt: body.expectedUpdatedAt ? String(body.expectedUpdatedAt) : undefined,
         })
-        if (!r.ok) return ctx.fail(r.error, r.status ?? 400)
+        if (!r.ok) return ctx.fail(String(r.error), r.status ?? 400)
         return ctx.ok({ updatedAt: r.newUpdatedAt, preview: r.preview, note: r.note })
       }
     }

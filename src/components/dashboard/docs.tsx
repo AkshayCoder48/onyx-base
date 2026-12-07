@@ -35,6 +35,8 @@ import {
   Cpu,
   Lightbulb,
   Rocket,
+  Blocks,
+  Brain,
   FileText,
   Loader2,
   ExternalLink,
@@ -417,6 +419,12 @@ export function DocsView() {
             </TabsTrigger>
             <TabsTrigger value="api" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
               <Server className="size-3.5" /> REST API
+            </TabsTrigger>
+            <TabsTrigger value="fusion" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
+              <Blocks className="size-3.5" /> Fusion API
+            </TabsTrigger>
+            <TabsTrigger value="ai" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
+              <Sparkles className="size-3.5" /> AI API
             </TabsTrigger>
             <TabsTrigger value="cli" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
               <Terminal className="size-3.5" /> CLI
@@ -1351,6 +1359,199 @@ curl -X PATCH ${apiBase}/api/dashboard/api-keys/abc123 \\
             <EndpointCard method="GET" path="/api/dashboard/share-tokens" title="List your share tokens" auth="required" description="Returns every non-revoked share token on your account with usage stats." />
             <EndpointCard method="DELETE" path="/api/dashboard/share-tokens/:id" title="Revoke a share token" auth="required" description="Instant kill switch. The public URL returns 404 on the next request. Cannot be undone." />
           </div>
+        </TabsContent>
+
+        {/* ───────────────────────── Fusion API (V8 Fusion tools) ───────────────────────── */}
+        <TabsContent value="fusion" className="space-y-5">
+          <Card className="p-5 bg-card border-border">
+            <div className="flex items-center gap-2.5 mb-3">
+              <Blocks className="size-4 text-primary" />
+              <h3 className="font-semibold text-[15px]">The <code className="font-mono">/api/fusion/*</code> surface</h3>
+            </div>
+            <p className="text-[13.5px] text-muted-foreground leading-relaxed">
+              Every V8 Fusion feature is a REST API on the same engine and the same Bearer auth. One platform, one
+              storage system — no separate app. All bodies are JSON unless noted.
+            </p>
+            <div className="mt-4 overflow-x-auto scroll-slim">
+              <table className="w-full text-[12.5px] border border-zinc-800 rounded-md overflow-hidden">
+                <thead>
+                  <tr className="bg-zinc-900/60 text-zinc-400">
+                    <th className="text-left px-3 py-2 font-medium">Method</th>
+                    <th className="text-left px-3 py-2 font-medium">Path</th>
+                    <th className="text-left px-3 py-2 font-medium">Feature</th>
+                    <th className="text-left px-3 py-2 font-medium">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody className="text-zinc-300">
+                  {[
+                    ['GET', '/api/fusion/inbox?source=&bucket=&q=', 'Inbox', 'One live view over every incoming file source'],
+                    ['POST', '/api/fusion/fetch  {url,bucket?,label?}', 'Fetch', 'SSRF-guarded URL import into storage (GET=history)'],
+                    ['POST', '/api/fusion/alchemy  {fileId,kind}', 'Alchemy', 'Transform: json-format · text-extract · checksum'],
+                    ['POST·GET', '/api/fusion/sweep  {bucket?}', 'Sweep', 'SHA-256 duplicate detection (never auto-deletes)'],
+                    ['GET·POST', '/api/fusion/inspector?fileId=', 'Inspector', 'Capped text read + JSON/CSV/XML/YAML validation'],
+                    ['POST·GET·PUT', '/api/fusion/compress  {fileIds[]}', 'Compress', 'ZIP create / list / extract (bomb + traversal guards)'],
+                    ['POST·GET', '/api/fusion/transfer  {fileIds[],toBucket,op}', 'Transfer', 'Move/copy files between buckets (metadata-only)'],
+                    ['POST·GET·DEL', '/api/fusion/host  {fileId,path?}', 'Host', 'Static asset serving config (HTML refused)'],
+                    ['GET·POST·PUT·DEL', '/api/fusion/chronicle  ?fileId=', 'Chronicle', 'File version chains: list / upload / restore / drop'],
+                    ['POST·GET·PUT·DEL', '/api/fusion/share  {targetKind,targetId,mode}', 'Share', 'Share links: password · expiry · download caps'],
+                    ['GET·POST·PUT·DEL·PATCH', '/api/fusion/recycle  ?id=', 'Recycle', 'Soft-delete bin: list / restore / purge / sweep'],
+                    ['GET·POST', '/api/fusion/expiry  {fileId,ttlMinutes}', 'Expiry', 'Automatic expiration, read-time enforced'],
+                    ['GET·POST', '/api/fusion/scout?q=&kinds=', 'Scout', 'Unified search: keys · files · snippets · knowledge'],
+                    ['GET·POST', '/api/fusion/diff?collection=&a=&b=', 'Diff', 'Line + JSON diff of two keys / two snapshots'],
+                    ['GET·POST', '/api/fusion/slice?collection=&key=', 'Slice', 'Partial key read/edit (text ranges · JSONPath); 409 on conflict'],
+                    ['GET·POST·PUT·PATCH·DEL', '/api/fusion/snapshot  {collection}', 'Snapshot', 'Restorable collection snapshots (hash-verified)'],
+                    ['GET·POST·PUT·DEL', '/api/fusion/paste  {content}', 'Paste', 'Snippets: create / list / read / update / delete'],
+                    ['POST', '/api/fusion/clipboard  {fileId|collection+key|pasteId}', 'Clipboard', 'Copyable reference formats (links + curl)'],
+                    ['GET·POST·PUT·DEL', '/api/fusion/vault  {name,value}', 'Vault', 'AES-256-GCM secrets; ?reveal= decrypts once (owner only)'],
+                  ].map(([m, path, feat, purpose]) => (
+                    <tr key={path} className="border-t border-zinc-800/60">
+                      <td className="px-3 py-2 font-mono text-[11px] text-emerald-400 whitespace-nowrap">{m}</td>
+                      <td className="px-3 py-2 font-mono text-[11.5px] text-zinc-200">{path}</td>
+                      <td className="px-3 py-2 text-primary font-medium whitespace-nowrap">{feat}</td>
+                      <td className="px-3 py-2 text-zinc-500">{purpose}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="p-5 bg-card border-border">
+            <div className="flex items-center gap-2.5 mb-3">
+              <Brain className="size-4 text-primary" />
+              <h3 className="font-semibold text-[15px]">Knowledge Base — Recall</h3>
+            </div>
+            <p className="text-[13.5px] text-muted-foreground leading-relaxed">
+              Build AI-searchable knowledge bases and connect external AI agents. Management lives under
+              <code className="font-mono"> /api/fusion/recall/*</code>; the agent surface is
+              <code className="font-mono"> /api/recall/*</code> (Bearer key or read-scoped share token).
+            </p>
+            <div className="mt-3">
+              <CodeBlock lang="bash" code={`# Create a space
+curl -X POST ${apiBase}/api/fusion/recall/spaces \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Company Knowledge"}'
+
+# Ingest a document (text | url | file)
+curl -X POST ${apiBase}/api/fusion/recall/documents \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"spaceId":"<id>","source":"text","filename":"notes.md","text":"Authentication uses HMAC tokens …"}'
+
+# Search (management surface)
+curl "${apiBase}/api/fusion/recall/search?space=<id>&q=how+does+auth+work" \
+  -H "Authorization: Bearer ${keyForCode}"
+
+# Agent retrieval surface — feed results to your own AI as context
+curl -X POST ${apiBase}/api/recall/search \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"space_id":"<id>","query":"How does auth work?","limit":5}'
+# → { results: [{ document_id, filename, content, score, page, heading, chunk_id }] }`} />
+            </div>
+            <p className="mt-2 text-[12px] text-zinc-500">
+              Results carry full citation metadata — filename, page (only when the source had pages — never fabricated),
+              heading, score — enough for an AI to cite “notes.md, § Authentication”. Search modes: keyword (always,
+              no AI dependency) and hybrid (keyword + local hashing embedding — no paid API).
+            </p>
+          </Card>
+        </TabsContent>
+
+        {/* ───────────────────────── AI Gateway API ───────────────────────── */}
+        <TabsContent value="ai" className="space-y-5">
+          <Card className="p-5 bg-card border-border">
+            <div className="flex items-center gap-2.5 mb-3">
+              <Sparkles className="size-4 text-primary" />
+              <h3 className="font-semibold text-[15px]">The <code className="font-mono">/api/ai/v1/*</code> surface — OpenAI-compatible</h3>
+            </div>
+            <p className="text-[13.5px] text-muted-foreground leading-relaxed">
+              A multi-provider AI gateway natively integrated: 24 fleet models, streaming, tools, health-aware routing
+              and failover. Anonymous access works (upstreams are keyless + free); your account key is accepted for
+              usage tracking; a present-but-invalid key is rejected 401.
+            </p>
+            <div className="mt-4 overflow-x-auto scroll-slim">
+              <table className="w-full text-[12.5px] border border-zinc-800 rounded-md overflow-hidden">
+                <thead>
+                  <tr className="bg-zinc-900/60 text-zinc-400">
+                    <th className="text-left px-3 py-2 font-medium">Method</th>
+                    <th className="text-left px-3 py-2 font-medium">Path</th>
+                    <th className="text-left px-3 py-2 font-medium">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody className="text-zinc-300">
+                  {[
+                    ['GET', '/api/ai/v1/models', 'Fleet listing with capabilities (+?all=true debug catalog)'],
+                    ['POST', '/api/ai/v1/chat/completions', 'OpenAI-shaped completions: stream SSE, tools, sampling params'],
+                    ['GET', '/api/ai/v1/providers', 'Provider directory with model counts + health'],
+                    ['GET', '/api/ai/v1/status', 'Per-provider + per-model health snapshot'],
+                  ].map(([m, path, purpose]) => (
+                    <tr key={path} className="border-t border-zinc-800/60">
+                      <td className="px-3 py-2 font-mono text-[11px] text-emerald-400">{m}</td>
+                      <td className="px-3 py-2 font-mono text-[11.5px] text-zinc-200">{path}</td>
+                      <td className="px-3 py-2 text-zinc-500">{purpose}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-3">
+              <MultiLangCode samples={[
+                {
+                  lang: 'bash',
+                  label: 'curl',
+                  code: `curl -X POST ${apiBase}/api/ai/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"onyx-astra","messages":[{"role":"user","content":"Hello"}]}'
+
+# Streaming:
+curl -N -X POST ${apiBase}/api/ai/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"onyx-astra","stream":true,"messages":[{"role":"user","content":"count 1 to 5"}]}'`,
+                },
+                {
+                  lang: 'python',
+                  label: 'Python (OpenAI SDK)',
+                  code: `from openai import OpenAI
+
+client = OpenAI(base_url="${apiBase}/api/ai/v1", api_key="none")
+
+r = client.chat.completions.create(
+    model="onyx-astra",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(r.choices[0].message.content)
+
+# Streaming:
+stream = client.chat.completions.create(
+    model="onyx-astra",
+    messages=[{"role": "user", "content": "count 1 to 5"}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="")`,
+                },
+                {
+                  lang: 'javascript',
+                  label: 'fetch',
+                  code: `const r = await fetch("${apiBase}/api/ai/v1/chat/completions", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    model: "onyx-astra",
+    messages: [{ role: "user", content: "Hello" }],
+  }),
+});
+const j = await r.json();
+console.log(j.choices[0].message.content);`,
+                },
+              ]} />
+            </div>
+            <p className="mt-2 text-[12px] text-zinc-500">
+              Upstream providers are third-party free community services, credited in the provider directory — never
+              represented as Onyx infrastructure. Model availability reflects real health checks.
+            </p>
+          </Card>
         </TabsContent>
 
         {/* ───────────────────────── CLI ───────────────────────── */}
