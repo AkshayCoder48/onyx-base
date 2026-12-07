@@ -351,6 +351,54 @@ function SinglePageView() {
 // Main Docs view
 // ─────────────────────────────────────────────────────────────────────────────
 
+
+/** The flat /api/* surface rendered from the live OpenAPI registry (the
+ *  same single source that generates /llms.txt + /llms-full.txt). */
+function UnifiedApiTable() {
+  const [rows, setRows] = useState<Array<{ method: string; path: string; summary: string }>>([])
+  useEffect(() => {
+    fetch('/openapi.json')
+      .then((r) => r.json())
+      .then((spec) => {
+        const out: Array<{ method: string; path: string; summary: string }> = []
+        for (const [path, ops] of Object.entries((spec?.paths ?? {}) as Record<string, Record<string, { summary?: string }>>)) {
+          for (const [method, op] of Object.entries(ops)) {
+            out.push({ method: method.toUpperCase(), path, summary: op.summary ?? '' })
+          }
+        }
+        out.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
+        setRows(out)
+      })
+      .catch(() => setRows([]))
+  }, [])
+  const color = (m: string) => (m === 'GET' ? '#10b981' : m === 'POST' ? '#6366f1' : m === 'PUT' || m === 'PATCH' ? '#f59e0b' : '#ef4444')
+  return (
+    <div className="mt-4 overflow-x-auto scroll-slim">
+      <table className="w-full text-[12.5px] border border-zinc-800 rounded-md overflow-hidden">
+        <thead>
+          <tr className="bg-zinc-900/60 text-zinc-400">
+            <th className="text-left px-3 py-2 font-medium">Method</th>
+            <th className="text-left px-3 py-2 font-medium">Path</th>
+            <th className="text-left px-3 py-2 font-medium">Description</th>
+          </tr>
+        </thead>
+        <tbody className="text-zinc-300">
+          {rows.map((r) => (
+            <tr key={r.method + r.path} className="border-t border-zinc-800/60">
+              <td className="px-3 py-2 font-mono text-[11px] font-bold" style={{ color: color(r.method) }}>{r.method}</td>
+              <td className="px-3 py-2 font-mono text-[11.5px] text-zinc-200">{r.path}</td>
+              <td className="px-3 py-2 text-zinc-500">{r.summary}</td>
+            </tr>
+          ))}
+          {rows.length === 0 && (
+            <tr><td colSpan={3} className="px-3 py-4 text-center text-zinc-500 text-[12px]">Loading the endpoint registry…</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export function DocsView() {
   const apiKey = useOnyxBase((s) => s.apiKey)
   const userId = useOnyxBase((s) => s.user?.userId)
@@ -416,6 +464,9 @@ export function DocsView() {
             </TabsTrigger>
             <TabsTrigger value="features" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
               <Sparkles className="size-3.5" /> Features
+            </TabsTrigger>
+            <TabsTrigger value="unified" className="text-[12px] px-3 whitespace-nowrap gap-1.5 bg-primary/10">
+              <Globe className="size-3.5 text-primary" /> Unified API
             </TabsTrigger>
             <TabsTrigger value="api" className="text-[12px] px-3 whitespace-nowrap gap-1.5">
               <Server className="size-3.5" /> REST API
@@ -1030,6 +1081,97 @@ localStorage.removeItem('cloudkv-session')`} />
               body="Account + storage configuration. View your userId, plan, and API-key counts. Configure your own Telegram bot (Bot Token + Chat ID) to route new KV mirrors and file uploads to your private chat instead of the shared server-side bot. Optionally set a local Bot API server URL to unlock 2 GB file uploads/downloads (vs. the cloud Bot API&apos;s 50 MB upload / 20 MB download cap). Ping the bot to verify the config."
             />
           </div>
+        </TabsContent>
+
+        {/* ───────────────────────── Unified API (flat /api/*) ───────────────────────── */}
+        <TabsContent value="unified" className="space-y-5">
+          <Card className="p-5 bg-card border-border">
+            <div className="flex items-center gap-2.5 mb-3">
+              <Globe className="size-4 text-primary" />
+              <h3 className="font-semibold text-[15px]">The flat <code className="font-mono">/api/*</code> surface — one namespace, two credentials</h3>
+            </div>
+            <p className="text-[13.5px] text-muted-foreground leading-relaxed">
+              Every OnyxBase feature lives directly under <code className="font-mono">/api/</code> — no
+              <code className="font-mono"> /api/fusion/</code> nesting. The SAME Bearer header accepts your API key
+              <em> or</em> a share token on every endpoint; read-only tokens can never write. Response envelope:
+              <code className="font-mono"> {'{ success, data, meta: { requestId } }'}</code>. This table is generated
+              from the same registry as <code className="font-mono">/llms.txt</code>, <code className="font-mono">/llms-full.txt</code> and
+              <code className="font-mono"> /openapi.json</code> — it cannot drift.
+            </p>
+            <div className="mt-4">
+              <MultiLangCode samples={[
+                {
+                  lang: 'bash',
+                  label: 'curl',
+                  code: `# Create a space
+curl -X POST ${apiBase}/api/spaces \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"my-app"}'
+
+# Store data (any JSON, TTL, tags)
+curl -X POST ${apiBase}/api/keys \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"collection":"my-app__users","key":"user_42","value":{"name":"Alex"},"tags":["prod"]}'
+
+# Read it back
+curl "${apiBase}/api/keys/user_42?collection=my-app__users" \
+  -H "Authorization: Bearer ${keyForCode}"
+
+# Atomic counter
+curl -X POST ${apiBase}/api/atomic \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"op":"incr","collection":"my-app","key":"views"}'
+
+# Mint a read-only share token for a friend/agent
+curl -X POST ${apiBase}/api/tokens \
+  -H "Authorization: Bearer ${keyForCode}" \
+  -H "Content-Type: application/json" \
+  -d '{"scope":"collection","collection":"my-app__users","mode":"read"}'`,
+                },
+                {
+                  lang: 'javascript',
+                  label: 'JavaScript SDK',
+                  code: `import { OnyxBase } from './sdks/onyxbase.mjs'
+
+const onyx = new OnyxBase({ apiKey: process.env.ONYX_KEY, baseUrl: '${apiBase}' })
+
+await onyx.spaces.create({ name: 'my-app' })
+await onyx.keys.set('user_42', { name: 'Alex' }, { collection: 'my-app__users' })
+const { data } = await onyx.keys.get('user_42', { collection: 'my-app__users' })
+await onyx.atomic.incr('views', { collection: 'my-app' })
+
+// realtime
+const stop = onyx.events((change) => console.log('changed:', change))
+// …later: stop()`,
+                },
+                {
+                  lang: 'python',
+                  label: 'Python SDK',
+                  code: `from onyxbase import OnyxBase
+
+onyx = OnyxBase(api_key=os.environ["ONYX_KEY"], base_url="${apiBase}")
+onyx.spaces_create(name="my-app")
+onyx.keys_set("user_42", {"name": "Alex"}, collection="my-app__users")
+print(onyx.keys_get("user_42", collection="my-app__users")["data"]["value"])
+onyx.atomic_incr("views", collection="my-app")`,
+                },
+              ]} />
+            </div>
+            <UnifiedApiTable />
+            <p className="mt-3 text-[12px] text-zinc-500">
+              Plus, in the same flat namespace: <code className="font-mono">/api/ai/v1/*</code> (OpenAI-compatible
+              chat + <code className="font-mono">/api/ai/v1/images/generations</code>),{' '}
+              <code className="font-mono">/api/recall/*</code> (knowledge base) and the Fusion tools under{' '}
+              <code className="font-mono">/api/fusion/*</code> (see the Fusion API tab). Docs:{' '}
+              <a className="underline" href="/llms.txt" target="_blank">/llms.txt</a> ·{' '}
+              <a className="underline" href="/llms-full.txt" target="_blank">/llms-full.txt</a> ·{' '}
+              <a className="underline" href="/openapi.json" target="_blank">/openapi.json</a> ·{' '}
+              <a className="underline" href="/docs" target="_blank">/docs</a>.
+            </p>
+          </Card>
         </TabsContent>
 
         {/* ───────────────────────── REST API ───────────────────────── */}

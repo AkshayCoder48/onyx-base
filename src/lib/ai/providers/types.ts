@@ -68,4 +68,17 @@ export interface Provider {
    * The final yielded value, concatenated, equals the full completion.
    */
   stream(req: ProviderCompletionRequest): AsyncGenerator<string, void, unknown>;
+
+  /**
+   * OPTIONAL image generation (text-to-image models only). Returns the
+   * upstream URL or base64 payload. Providers without image models
+   * simply don't implement this.
+   */
+  generateImage?(req: {
+    model: { upstream: string };
+    prompt: string;
+    n?: number;
+    size?: string;
+    responseFormat?: 'url' | 'b64_json';
+  }): Promise<{ url?: string; b64?: string }>;
 }

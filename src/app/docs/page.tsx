@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { UnifiedApiTable } from "./api-table";
 import { getBaseUrl } from "@/lib/public-url";
 
 export const metadata: Metadata = {
@@ -365,6 +366,7 @@ const ADVANCED_ENDPOINTS: Endpoint[] = [
 
 /* ── Nav entries for the sticky in-page TOC ── */
 const TOC = [
+  { id: "unified", label: "Unified /api surface" },
   { id: "quickstart", label: "Quick start" },
   { id: "auth", label: "Authentication" },
   { id: "kv", label: "Key-value API" },
@@ -394,6 +396,7 @@ function SunLogo() {
     </div>
   );
 }
+
 
 export default function DocsPage() {
   return (
@@ -490,6 +493,29 @@ export default function DocsPage() {
         </nav>
 
         <div className="space-y-12 lg:space-y-16 xl:max-w-[calc(100%-1rem)]">
+          {/* ── Unified flat /api surface (v2) ── */}
+          <Section
+            id="unified"
+            eyebrow="00 · the new flat API"
+            title="One namespace: /api/* — API keys AND share tokens"
+            intro="Every OnyxBase feature is a REST endpoint directly under /api — spaces, collections, keys, files, atomic ops, batch, query, cache, counters, app config, realtime SSE, webhooks, stats. The same Bearer header accepts an API key or a share token on every endpoint; read-only tokens can never write. This table is generated from the same registry as /llms.txt and /openapi.json — it cannot drift from the implementation."
+          >
+            <div className="flex flex-wrap gap-2 mb-3">
+              {["/llms.txt", "/llms-full.txt", "/openapi.json", "/api/info"].map((href) => (
+                <a key={href} href={href} className="glass-soft rounded-lg px-3 py-1.5 text-[12px] font-mono text-[#5c5049] hover:brightness-[1.03] transition-all">
+                  {href}
+                </a>
+              ))}
+            </div>
+            <UnifiedApiTable />
+            <p className="text-[13px] text-muted-foreground mt-3">
+              The AI gateway (<code className="font-mono">/api/ai/v1/*</code> — OpenAI-compatible chat + image
+              generation), the knowledge base (<code className="font-mono">/api/recall/*</code>) and the Fusion
+              toolbox (<code className="font-mono">/api/fusion/*</code>) ride in the same flat namespace — see{" "}
+              <a className="underline" href="/llms-full.txt">llms-full.txt</a> for their complete reference.
+            </p>
+          </Section>
+
           {/* ── Quick start ── */}
           <Section
             id="quickstart"

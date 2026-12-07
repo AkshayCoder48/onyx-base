@@ -69,6 +69,7 @@ async function ensureSignerLoaded(): Promise<SignerModule> {
         process.cwd(),
         "src",
         "lib",
+        "ai",
         "freegpt-signer.cjs",
       );
       const mod: SignerModule = dynamicRequire(signerPath);
@@ -725,5 +726,75 @@ export const freeGptProvider: Provider = {
     } finally {
       proc.kill();
     }
+  },
+
+  /**
+   * Image generation via FreeGPT's OpenAI-compatible images endpoint.
+   * Uses the same signed-challenge machinery as chat (Cloudflare bypass).
+   * Models: gpt-image-2, nano-banana-2, flux-2-flex (see MODELS registry).
+   */
+  async generateImage(req: {
+    model: { upstream: string };
+    prompt: string;
+    n?: number;
+    size?: string;
+    responseFormat?: "url" | "b64_json";
+  }): Promise<{ url?: string; b64?: string }> {
+    // Image calls are anonymous-keyed like the /api/ai/v1 routes; the
+    // per-IP bucket is keyed by the caller's forwarded IP at the route layer.
+    if (!rateLimitCheck("0.0.0.0")) {
+      throw new Error("FreeGPT rate limit exceeded (30 req/min). Try again shortly.");
+    }
+    const signer = await ensureSignerLoaded();
+    const uuid = makeFreeGptUuid();
+    const userid = makeUserId();
+    const sessionId = crypto.randomUUID();
+    const { challenge, difficulty, challengeId, expiresAt, version } = await fetchChallenge(uuid);
+    const timestamp = Date.now().toString();
+    const nonce = makeNonce();
+    const payload = signer.generateSecurePayload(uuid, timestamp, nonce, challenge, "127.0.0.1", difficulty);
+    const secureHeaders = securePayloadToHeaders(payload);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+      uuid: uuid,
+      userid: userid,
+      "x-session-id": sessionId,
+      "x-finger": secureHeaders["x-secure-fingerprint"] || "",
+      model: req.model.upstream,
+      "x-secure-challenge": challenge,
+      "x-secure-challenge-id": challengeId,
+      "x-secure-challenge-expires-at": String(expiresAt),
+      "x-secure-challenge-version": version,
+      "x-secure-client-ip": "127.0.0.1",
+      "x-origin": "https://freegpt.tech",
+      "cf-turnstile-token": "",
+      "x-secure-timestamp": timestamp,
+      "x-secure-nonce": nonce,
+      "x-secure-version": "3.0",
+      ...secureHeaders,
+    };
+    const body = JSON.stringify({
+      model: req.model.upstream,
+      prompt: req.prompt,
+      n: req.n ?? 1,
+      size: req.size ?? "1024x1024",
+    });
+    const url = `${BASE_URL}${COMPLETIONS_PATH.replace("chat/completions", "images/generations")}`;
+    const { status, body: resBody } = await curlPost(url, headers, body);
+    if (status !== 200) {
+      throw classifyUpstreamStatus(status, {
+        provider: "freegpt" as const,
+        model: req.model.upstream,
+        body: resBody.slice(0, 500),
+      });
+    }
+    const json = JSON.parse(resBody) as { data?: Array<{ url?: string; b64_json?: string }> };
+    const first = json.data?.[0];
+    if (!first || (!first.url && !first.b64_json)) {
+      throw new Error(`FreeGPT image response missing data[0]: ${resBody.slice(0, 200)}`);
+    }
+    return { url: first.url, b64: first.b64_json };
   },
 };
