@@ -317,3 +317,217 @@ class OnyxBase:
 
     def ai_image(self, prompt: str, model: str = "gpt-image-2", n: int = 1, size: str = "1024x1024"):
         return self._req("POST", "/ai/v1/images/generations", {"model": model, "prompt": prompt, "n": n, "size": size})
+
+    # ── Functions (client-side execution ecosystem, PRD §4) ──────────────────
+    def functions_list(self):
+        return self._req("GET", "/functions")
+
+    def functions_create(self, name: str, code: str, description: str | None = None,
+                         params: list | None = None, permission: str = "private"):
+        return self._req("POST", "/functions", {
+            "name": name, "code": code, "description": description,
+            "params": params or [], "permission": permission,
+        })
+
+    def functions_get(self, name: str):
+        return self._req("GET", f"/functions/{urllib.parse.quote(name, safe='')}")
+
+    def functions_save_version(self, name: str, code: str, description: str | None = None):
+        return self._req("PUT", f"/functions/{urllib.parse.quote(name, safe='')}", {"code": code, "description": description})
+
+    def functions_update(self, name: str, patch: dict):
+        return self._req("PATCH", f"/functions/{urllib.parse.quote(name, safe='')}", patch)
+
+    def functions_run(self, name: str, input: dict | None = None):
+        """Returns the definition + invocation snippets — functions execute
+        CLIENT-SIDE by design (PRD: browser-side execution, no server compute)."""
+        return self._req("POST", f"/functions/{urllib.parse.quote(name, safe='')}/run", input or {})
+
+    def functions_export(self, name: str):
+        return self._req("GET", f"/functions/{urllib.parse.quote(name, safe='')}/export")
+
+    def functions_import(self, functions: list[dict] | dict, force: bool = False):
+        body = {"functions": functions} if isinstance(functions, list) else functions
+        return self._req("POST", "/functions/import", body, params={"force": "1"} if force else None)
+
+    def functions_templates(self):
+        return self._req("GET", "/functions/templates")
+
+    def functions_delete(self, name: str):
+        return self._req("DELETE", f"/functions/{urllib.parse.quote(name, safe='')}")
+
+    # ── Vault (encrypted secrets, PRD §2) ────────────────────────────────────
+    def vault_list(self, group: str | None = None):
+        return self._req("GET", "/vault", params={"group": group} if group else None)
+
+    def vault_seal(self, name: str, value: str, group: str | None = None):
+        return self._req("POST", "/vault", {"name": name, "value": value, "group": group})
+
+    def vault_reveal(self, name: str):
+        return self._req("GET", "/vault", params={"reveal": name})
+
+    def vault_rotate(self, name: str, value: str, new_name: str | None = None, new_group: str | None = None):
+        return self._req("PUT", "/vault", {"name": name, "value": value, "newName": new_name, "newGroup": new_group})
+
+    def vault_delete(self, name: str):
+        return self._req("DELETE", "/vault", params={"name": name})
+
+    # ── Realtime (SSE, PRD §2) ───────────────────────────────────────────────
+    def realtime_stream(self, collection: str | None = None, key: str | None = None,
+                        watch: list[str] | None = None, timeout: float = 30.0):
+        """Yield SSE events (hello, change) from /api/realtime. Generator."""
+        q = {}
+        if collection: q["collection"] = collection
+        if key: q["key"] = key
+        if watch: q["watch"] = ",".join(watch)
+        url = self.base_url + "/realtime"
+        if q:
+            url += "?" + urllib.parse.urlencode(q)
+        headers = {}
+        if self.using_share_token:
+            headers["X-Share-Token"] = self.credential
+        else:
+            headers["Authorization"] = f"Bearer {self.credential}"
+        req = urllib.request.Request(url, headers=headers)
+        import json as _json, time as _time
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            buf = ""
+            start = _time.time()
+            while _time.time() - start < timeout:
+                chunk = res.read(1)
+                if not chunk:
+                    break
+                buf += chunk.decode("utf-8", errors="replace")
+                while "\n\n" in buf:
+                    frame, buf = buf.split("\n\n", 1)
+                    event, data = "message", ""
+                    for line in frame.split("\n"):
+                        if line.startswith("event: "): event = line[7:]
+                        if line.startswith("data: "): data = line[6:]
+                    if data:
+                        try: data = _json.loads(data)
+                        except Exception: pass
+                        yield {"event": event, "data": data}
+
+    # ── CDN (file delivery, PRD §2) ─────────────────────────────────────────
+    def cdn_list(self):
+        return self._req("GET", "/cdn")
+
+    def cdn_get(self, file_id: str):
+        return self._req("GET", f"/cdn/{urllib.parse.quote(file_id, safe='')}")
+
+    def cdn_signed_url(self, file_id: str, ttl_minutes: int | None = None):
+        params = {"ttlMinutes": ttl_minutes} if ttl_minutes else None
+        return self._req("GET", f"/cdn/{urllib.parse.quote(file_id, safe='')}/signed", params=params)
+
+    def cdn_stats(self, file_id: str):
+        return self._req("GET", f"/cdn/{urllib.parse.quote(file_id, safe='')}/stats")
+
+    # ── Chronicle (activity history, PRD §2) ────────────────────────────────
+    def chronicle_list(self, limit: int | None = None, offset: int | None = None,
+                       action: str | None = None, since: str | None = None):
+        params = {k: v for k, v in {"limit": limit, "offset": offset, "action": action, "since": since}.items() if v is not None}
+        return self._req("GET", "/chronicle", params=params or None)
+
+    def chronicle_stats(self):
+        return self._req("GET", "/chronicle", params={"stats": "1"})
+
+    def chronicle_key_trail(self, key: str):
+        return self._req("GET", f"/chronicle/keys/{urllib.parse.quote(key, safe='')}")
+
+    # ── Relations (document links, PRD §4) ───────────────────────────────────
+    def relations_list(self):
+        return self._req("GET", "/relations")
+
+    def relations_set(self, collection: str, doc_id: str, targets: list[dict]):
+        return self._req("PUT", f"/relations/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(doc_id, safe='')}", {"targets": targets})
+
+    def relations_link(self, collection: str, doc_id: str, target: dict):
+        return self._req("POST", f"/relations/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(doc_id, safe='')}", {"target": target})
+
+    def relations_get(self, collection: str, doc_id: str):
+        return self._req("GET", f"/relations/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(doc_id, safe='')}")
+
+    def relations_resolve(self, collection: str, doc_id: str):
+        return self._req("GET", f"/relations/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(doc_id, safe='')}/resolve")
+
+    def relations_unlink(self, collection: str, doc_id: str, target: dict | None = None):
+        params = {"target": f"{target['collection']}/{target['id']}"} if target else None
+        return self._req("DELETE", f"/relations/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(doc_id, safe='')}", params=params)
+
+    def relations_referenced_by(self, collection: str, doc_id: str):
+        return self._req("POST", "/relations/query", {"collection": collection, "id": doc_id})
+
+    # ── Indexes (PRD §4) ─────────────────────────────────────────────────────
+    def indexes_list(self):
+        return self._req("GET", "/indexes")
+
+    def indexes_create(self, collection: str, field: str, unique: bool = False):
+        return self._req("POST", "/indexes", {"collection": collection, "field": field, "unique": unique})
+
+    def indexes_delete(self, collection: str, field: str):
+        return self._req("DELETE", "/indexes", params={"collection": collection, "field": field})
+
+    def indexes_lookup(self, collection: str, field: str, value):
+        return self._req("GET", f"/indexes/{urllib.parse.quote(collection, safe='')}/{urllib.parse.quote(field, safe='')}/lookup", params={"value": value})
+
+    # ── Snapshots & backup (PRD §1 + §2) ─────────────────────────────────────
+    def snapshots_list(self):
+        return self._req("GET", "/snapshots")
+
+    def snapshots_create(self, label: str | None = None, collections: list[str] | None = None):
+        return self._req("POST", "/snapshots", {"label": label, "collections": collections})
+
+    def snapshots_get(self, snapshot_id: str):
+        return self._req("GET", f"/snapshots/{urllib.parse.quote(snapshot_id, safe='')}")
+
+    def snapshots_download(self, snapshot_id: str):
+        return self._req("GET", f"/snapshots/{urllib.parse.quote(snapshot_id, safe='')}/download")
+
+    def snapshots_restore(self, snapshot_id: str):
+        return self._req("POST", f"/snapshots/{urllib.parse.quote(snapshot_id, safe='')}/restore", {})
+
+    def snapshots_delete(self, snapshot_id: str):
+        return self._req("DELETE", f"/snapshots/{urllib.parse.quote(snapshot_id, safe='')}")
+
+    def backup_export(self, collection: str | None = None):
+        return self._req("GET", "/backup/export", params={"collection": collection} if collection else None)
+
+    def backup_import(self, data: dict):
+        return self._req("POST", "/backup/import", {"data": data})
+
+    # ── Namespaces (PRD §1) ──────────────────────────────────────────────────
+    def namespaces_list(self):
+        return self._req("GET", "/namespaces")
+
+    def namespaces_create(self, name: str, description: str | None = None):
+        return self._req("POST", "/namespaces", {"name": name, "description": description})
+
+    def namespaces_get(self, name: str):
+        return self._req("GET", f"/namespaces/{urllib.parse.quote(name, safe='')}")
+
+    def namespaces_transfer(self, name: str, collection: str):
+        return self._req("POST", f"/namespaces/{urllib.parse.quote(name, safe='')}/transfer", {"collection": collection})
+
+    def namespaces_delete(self, name: str, purge: bool = False):
+        return self._req("DELETE", f"/namespaces/{urllib.parse.quote(name, safe='')}", params={"purge": "1"} if purge else None)
+
+    # ── Transactions (PRD §1) ────────────────────────────────────────────────
+    def transactions_capability(self):
+        return self._req("GET", "/transactions")
+
+    def transactions_run(self, operations: list[dict], mode: str = "atomic"):
+        return self._req("POST", "/transactions", {"operations": operations, "mode": mode})
+
+    # ── CORS manager (PRD §3) ────────────────────────────────────────────────
+    def cors_list(self):
+        return self._req("GET", "/cors")
+
+    def cors_set(self, origins: list[str]):
+        return self._req("PUT", "/cors", {"origins": origins})
+
+    def cors_allow(self, origin: str):
+        return self._req("POST", "/cors", {"origin": origin})
+
+    def cors_disallow(self, origin: str):
+        return self._req("DELETE", "/cors", params={"origin": origin})

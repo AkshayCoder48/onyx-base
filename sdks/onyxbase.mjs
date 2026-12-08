@@ -329,6 +329,245 @@ export class OnyxBase {
       },
     }
   }
+
+  // ── Functions (client-side execution ecosystem, PRD §4) ──────────────────
+  get functions() {
+    const self = this
+    return {
+      /** List function metadata (code via get()). */
+      async list() { return self._req('GET', '/functions') },
+      /** Create { name, code, description?, params?, permission? }. */
+      async create(opts) { return self._req('POST', '/functions', opts) },
+      /** One function: full code + version history. */
+      async get(name) { return self._req('GET', `/functions/${encodeURIComponent(name)}`) },
+      /** Save a NEW version { code, description? } (old version archived). */
+      async saveVersion(name, { code, description }) { return self._req('PUT', `/functions/${encodeURIComponent(name)}`, { code, description }) },
+      /** Update metadata { description?, permission?, params? }. */
+      async update(name, patch) { return self._req('PATCH', `/functions/${encodeURIComponent(name)}`, patch) },
+      /** Definition + invocation snippets (execution is client-side BY DESIGN). */
+      async run(name, input) { return self._req('POST', `/functions/${encodeURIComponent(name)}/run`, input ?? {}) },
+      /** Export one function as portable JSON. */
+      async export(name) { return self._req('GET', `/functions/${encodeURIComponent(name)}/export`) },
+      /** Import functions (single {name, code} or { functions: [...] }; ?force=1). */
+      async import(functions, { force } = {}) {
+        const body = Array.isArray(functions) ? { functions } : functions
+        return self._req('POST', `/functions/import${force ? '?force=1' : ''}`, body)
+      },
+      /** Starter templates. */
+      async templates() { return self._req('GET', '/functions/templates') },
+      /** Delete the function + all archived versions. */
+      async remove(name) { return self._req('DELETE', `/functions/${encodeURIComponent(name)}`) },
+      /**
+       * Fetch a function AND execute it IN THE BROWSER (PRD: functions run
+       * client-side — no server compute). The code must export a default
+       * async function; `this` is the SDK client (this.kv.get / this.kv.set …).
+       */
+      async execute(name, input = {}) {
+        const fn = await self.functions.get(name)
+        const code = fn.data?.function?.code ?? fn.function?.code
+        if (!code) throw new Error(`OnyxBase: function "${name}" has no code`)
+        const blob = new Blob([code], { type: 'text/javascript' })
+        const url = URL.createObjectURL(blob)
+        try {
+          const mod = await import(url) // browser/Node 18+ dynamic import of blob URL
+          const run = mod.default
+          if (typeof run !== 'function') throw new Error('OnyxBase: function code must `export default async function run(input)`')
+          return { ok: true, result: await run.call(self, input), executed: 'client-side' }
+        } finally { URL.revokeObjectURL(url) }
+      },
+    }
+  }
+
+  // ── Vault (encrypted secrets, PRD §2) ────────────────────────────────────
+  get vault() {
+    const self = this
+    return {
+      /** List secrets (masked — names/groups only). */
+      async list(group) { return self._req('GET', `/vault${group ? '?group=' + encodeURIComponent(group) : ''}`) },
+      /** Seal { name, value, group? }. */
+      async seal({ name, value, group }) { return self._req('POST', '/vault', { name, value, group }) },
+      /** Reveal the decrypted value (authorized request only). */
+      async reveal(name) { return self._req('GET', `/vault?reveal=${encodeURIComponent(name)}`) },
+      /** Rotate { name, value, newName?, newGroup? }. */
+      async rotate({ name, value, newName, newGroup }) { return self._req('PUT', '/vault', { name, value, newName, newGroup }) },
+      /** Delete. */
+      async remove(name) { return self._req('DELETE', `/vault?name=${encodeURIComponent(name)}`) },
+    }
+  }
+
+  // ── Realtime (SSE subscriptions, PRD §2) ─────────────────────────────────
+  /**
+   * Subscribe to change events over SSE. Returns an async iterator of events
+   * (hello, change) plus `close()`. Browser and Node 18+ (EventSource in
+   * browsers; fetch-stream fallback handled by the caller in Node).
+   */
+  realtime({ collection, key, watch } = {}) {
+    const self = this
+    const q = new URLSearchParams()
+    if (collection) q.set('collection', collection)
+    if (key) q.set('key', key)
+    if (watch?.length) q.set('watch', watch.join(','))
+    const qs = q.toString()
+    const url = `${self.baseUrl}/realtime${qs ? '?' + qs : ''}`
+
+    if (typeof EventSource !== 'undefined') {
+      const es = new EventSource(url, { withCredentials: false })
+      // EventSource cannot set headers; use the share-token query path.
+      if (self.share) { es.close(); throw new Error('OnyxBase: use realtimeStream() for share tokens (EventSource cannot send headers)') }
+      return es
+    }
+    // Node: manual SSE over fetch.
+    return {
+      async *events() {
+        const headers = self.share ? { 'X-Share-Token': self.credential } : { Authorization: `Bearer ${self.credential}` }
+        const res = await fetch(url, { headers })
+        const reader = res.body.getReader()
+        const dec = new TextDecoder()
+        let buf = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buf += dec.decode(value, { stream: true })
+          let i
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, i); buf = buf.slice(i + 2)
+            let event = 'message', data = ''
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event: ')) event = line.slice(7)
+              if (line.startsWith('data: ')) data = line.slice(6)
+            }
+            if (data) { try { data = JSON.parse(data) } catch { /* raw */ } }
+            yield { event, data }
+          }
+        }
+      },
+      close() {},
+    }
+  }
+
+  // ── CDN (file delivery layer, PRD §2) ───────────────────────────────────
+  get cdn() {
+    const self = this
+    return {
+      /** List deliverable files + URLs. */
+      async list() { return self._req('GET', '/cdn') },
+      /** Delivery info for one file (URLs, contentType, cache headers). */
+      async get(fileId) { return self._req('GET', `/cdn/${encodeURIComponent(fileId)}`) },
+      /** Mint a signed time-limited download URL (?ttlMinutes). */
+      async signedUrl(fileId, ttlMinutes) { return self._req('GET', `/cdn/${encodeURIComponent(fileId)}/signed${ttlMinutes ? '?ttlMinutes=' + ttlMinutes : ''}`) },
+      /** Download counts + delivery metadata. */
+      async stats(fileId) { return self._req('GET', `/cdn/${encodeURIComponent(fileId)}/stats`) },
+    }
+  }
+
+  // ── Chronicle (activity history, PRD §2) ─────────────────────────────────
+  get chronicle() {
+    const self = this
+    return {
+      /** Activity history (?limit, offset, action, since). */
+      async list({ limit, offset, action, since } = {}) {
+        const q = new URLSearchParams()
+        if (limit) q.set('limit', limit)
+        if (offset) q.set('offset', offset)
+        if (action) q.set('action', action)
+        if (since) q.set('since', since)
+        const qs = q.toString()
+        return self._req('GET', `/chronicle${qs ? '?' + qs : ''}`)
+      },
+      /** Per-action counts. */
+      async stats() { return self._req('GET', '/chronicle?stats=1') },
+      /** Full trail for one key. */
+      async keyTrail(key) { return self._req('GET', `/chronicle/keys/${encodeURIComponent(key)}`) },
+    }
+  }
+
+  // ── Relations (document links, PRD §4) ───────────────────────────────────
+  get relations() {
+    const self = this
+    return {
+      /** List every recorded relation. */
+      async list() { return self._req('GET', '/relations') },
+      /** Set a document's reference list { targets: [{collection, id}] }. */
+      async set(collection, docId, targets) { return self._req('PUT', `/relations/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, { targets }) },
+      /** Append one reference. */
+      async link(collection, docId, target) { return self._req('POST', `/relations/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`, { target }) },
+      /** Read a document's references. */
+      async get(collection, docId) { return self._req('GET', `/relations/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`) },
+      /** Hydrate referenced documents (join). */
+      async resolve(collection, docId) { return self._req('GET', `/relations/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}/resolve`) },
+      /** Remove one target (or the whole link). */
+      async unlink(collection, docId, target) {
+        const t = target ? `?target=${encodeURIComponent(target.collection + '/' + target.id)}` : ''
+        return self._req('DELETE', `/relations/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}${t}`)
+      },
+      /** Reverse lookup: who references { collection, id }? */
+      async referencedBy({ collection, id }) { return self._req('POST', '/relations/query', { collection, id }) },
+    }
+  }
+
+  // ── Indexes (field indexes, PRD §4) ──────────────────────────────────────
+  get indexes() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/indexes') },
+      async create({ collection, field, unique }) { return self._req('POST', '/indexes', { collection, field, unique }) },
+      async remove(collection, field) { return self._req('DELETE', `/indexes?collection=${encodeURIComponent(collection)}&field=${encodeURIComponent(field)}`) },
+      async lookup(collection, field, value) { return self._req('GET', `/indexes/${encodeURIComponent(collection)}/${encodeURIComponent(field)}/lookup?value=${encodeURIComponent(value)}`) },
+    }
+  }
+
+  // ── Snapshots & backup (PRD §1 + §2) ────────────────────────────────────
+  get snapshots() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/snapshots') },
+      async create({ label, collections } = {}) { return self._req('POST', '/snapshots', { label, collections }) },
+      async get(id) { return self._req('GET', `/snapshots/${encodeURIComponent(id)}`) },
+      async download(id) { return self._req('GET', `/snapshots/${encodeURIComponent(id)}/download`) },
+      async restore(id) { return self._req('POST', `/snapshots/${encodeURIComponent(id)}/restore`, {}) },
+      async remove(id) { return self._req('DELETE', `/snapshots/${encodeURIComponent(id)}`) },
+    }
+  }
+  get backup() {
+    const self = this
+    return {
+      async export(collection) { return self._req('GET', `/backup/export${collection ? '?collection=' + encodeURIComponent(collection) : ''}`) },
+      async import(data) { return self._req('POST', '/backup/import', { data }) },
+    }
+  }
+
+  // ── Namespaces (app isolation, PRD §1) ──────────────────────────────────
+  get namespaces() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/namespaces') },
+      async create({ name, description }) { return self._req('POST', '/namespaces', { name, description }) },
+      async get(name) { return self._req('GET', `/namespaces/${encodeURIComponent(name)}`) },
+      async transfer(name, collection) { return self._req('POST', `/namespaces/${encodeURIComponent(name)}/transfer`, { collection }) },
+      async remove(name, { purge } = {}) { return self._req('DELETE', `/namespaces/${encodeURIComponent(name)}${purge ? '?purge=1' : ''}`) },
+    }
+  }
+
+  // ── Transactions (PRD §1) ────────────────────────────────────────────────
+  get transactions() {
+    const self = this
+    return {
+      async capability() { return self._req('GET', '/transactions') },
+      /** { operations: [{type: set|del, key, value?, collection?}], mode? } */
+      async run(operations, { mode } = {}) { return self._req('POST', '/transactions', { operations, mode }) },
+    }
+  }
+
+  // ── CORS manager (PRD §3) ────────────────────────────────────────────────
+  get cors() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/cors') },
+      async set(origins) { return self._req('PUT', '/cors', { origins }) },
+      async allow(origin) { return self._req('POST', '/cors', { origin }) },
+      async disallow(origin) { return self._req('DELETE', `/cors?origin=${encodeURIComponent(origin)}`) },
+    }
+  }
 }
 
 export default OnyxBase

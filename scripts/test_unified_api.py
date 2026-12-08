@@ -384,6 +384,136 @@ def main():
         n = sum(len(v) for v in paths.values())
         check(f"openapi documents {n}+ operations", n >= 60)
 
+    # ── 15b. Functions (client-side ecosystem) ──────────────────────────────
+    print("── Functions ──")
+    s, b = req("POST", "/functions", {"name": f"sq_{suffix}", "code": "export default async function run(i){ return { v: i.x * i.x } }", "description": "test fn"}, headers=H)
+    check("function create", s == 201 and b["data"]["function"]["version"] == 1)
+    s, b = req("PUT", f"/functions/sq_{suffix}", {"code": "export default async function run(i){ return { v: i.x ** 3 } }"}, headers=H)
+    check("function new version", s == 200 and b["data"]["function"]["version"] == 2)
+    s, b = req("GET", f"/functions/sq_{suffix}", headers=H)
+    check("function get has code + history", "code" in b["data"]["function"] and len(b["data"]["history"]) == 1)
+    s, b = req("POST", f"/functions/sq_{suffix}/run", {}, headers=H)
+    check("function run returns definition (client-side)", s == 200 and "invocation" in b["data"])
+    s, b = req("GET", f"/functions/sq_{suffix}/export", headers=H)
+    check("function export", s == 200 and "function" in b["data"])
+    s, b = req("POST", "/functions", {"name": f"leaky_{suffix}", "code": "const t = \"1234567890:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\";"}, headers=H)
+    check("function credential guard 422", s == 422)
+    s, b = req("GET", "/functions/templates", headers=H)
+    check("function templates", s == 200 and b["data"]["count"] >= 3)
+    s, b = req("POST", "/functions/import", {"functions": [{"name": f"tmp_{suffix}", "code": "export default async function run(){ return 1 }"}]}, headers=H)
+    check("function import", s in (200, 201) and b["data"]["imported"] == 1)
+    s, b = req("DELETE", f"/functions/sq_{suffix}", headers=H)
+    check("function delete", s == 200 and b["data"]["deleted"] is True)
+
+    # ── 15c. Vault ───────────────────────────────────────────────────────────
+    print("── Vault ──")
+    s, b = req("POST", "/vault", {"name": f"SKY_{suffix}", "value": "super-secret-value", "group": "app"}, headers=H)
+    check("vault seal", s == 201)
+    s, b = req("GET", "/vault", headers=H)
+    sealed = any(x["name"] == f"SKY_{suffix}" for x in b["data"]["secrets"])
+    check("vault list masked (no value)", sealed and all("value" not in x and "sealed" not in str(x) for x in b["data"]["secrets"]))
+    s, b = req("GET", f"/vault?reveal=SKY_{suffix}", headers=H)
+    check("vault reveal", s == 200 and b["data"]["value"] == "super-secret-value")
+    s, b = req("PUT", "/vault", {"name": f"SKY_{suffix}", "value": "rotated-value"}, headers=H)
+    check("vault rotate", s == 200 and b["data"]["rotated"] is True)
+    s, b = req("DELETE", f"/vault?name=SKY_{suffix}", headers=H)
+    check("vault delete", s == 200 and b["data"]["deleted"] is True)
+
+    # ── 15d. Transactions + relations + indexes ─────────────────────────────
+    print("── Transactions / relations / indexes ──")
+    s, b = req("POST", "/transactions", {"operations": [{"type": "set", "key": f"tx_a_{suffix}", "value": 1}, {"type": "set", "key": f"tx_b_{suffix}", "value": 2}]}, headers=H)
+    check("transaction commit", s in (200, 201) and b["data"]["committed"] is True)
+    s, b = req("POST", "/transactions", {"operations": [{"type": "set", "key": f"tx_c_{suffix}"}, {"type": "del", "key": "nope"}]}, headers=H)
+    check("transaction atomic reject (nothing applied)", s == 200 and b["data"]["committed"] is False and b["data"]["applied"] == 0)
+    s, b = req("GET", f"/keys/tx_c_{suffix}", headers=H)
+    check("rejected tx left no key", s == 404)
+
+    req("POST", "/keys", {"key": "doc_a", "value": {"t": "A"}, "collection": f"relx_{suffix}"}, headers=H)
+    req("POST", "/keys", {"key": "doc_b", "value": {"t": "B"}, "collection": f"relx_{suffix}"}, headers=H)
+    s, b = req("POST", f"/relations/relx_{suffix}/doc_a", {"target": {"collection": f"relx_{suffix}", "id": "doc_b"}}, headers=H)
+    check("relation link", s == 201)
+    s, b = req("GET", f"/relations/relx_{suffix}/doc_a/resolve", headers=H)
+    check("relation resolve hydrates target", s == 200 and b["data"]["documents"][0]["value"]["t"] == "B")
+    s, b = req("POST", "/relations/query", {"collection": f"relx_{suffix}", "id": "doc_b"}, headers=H)
+    check("relation reverse query", s == 200 and b["data"]["count"] == 1)
+
+    s, b = req("POST", "/indexes", {"collection": f"relx_{suffix}", "field": "t"}, headers=H)
+    check("index create", s == 201 and b["data"]["index"]["field"] == "t")
+    s, b = req("GET", f"/indexes/relx_{suffix}/t/lookup?t=1&value=A", headers=H)
+    check("index lookup", s == 200 and b["data"]["ids"] == ["doc_a"])
+    s, b = req("GET", "/indexes", headers=H)
+    check("index list", s == 200 and any(i["field"] == "t" for i in b["data"]["indexes"]))
+    s, b = req("DELETE", f"/indexes?collection=relx_{suffix}&field=t", headers=H)
+    check("index drop", s == 200)
+
+    # ── 15e. Snapshots / backup / chronicle / cors / namespaces ──────────────
+    print("── Snapshots / backup / chronicle / cors / namespaces ──")
+    s, b = req("POST", "/snapshots", {"label": f"test-{suffix}"}, headers=H)
+    check("snapshot create", s == 201 and b["data"]["snapshot"]["documents"] >= 1)
+    snap_id = b["data"]["snapshot"]["id"]
+    s, b = req("GET", f"/snapshots/{snap_id}/download", headers=H)
+    check("snapshot download", s == 200 and "snapshot" in b["data"])
+    s, b = req("POST", f"/snapshots/{snap_id}/restore", {}, headers=H)
+    check("snapshot restore", s == 200 and b["data"]["restored"] is True)
+    s, b = req("DELETE", f"/snapshots/{snap_id}", headers=H)
+    check("snapshot delete", s == 200)
+
+    s, b = req("GET", "/backup/export", headers=H)
+    check("backup export", s == 200 and b["data"]["records"] >= 1)
+    small = dict(list(b["data"]["data"].items())[:1])
+    s, b = req("POST", "/backup/import", {"data": small}, headers=H)
+    check("backup import roundtrip", s == 201 and b["data"]["imported"] == 1)
+
+    s, b = req("GET", "/chronicle?limit=5", headers=H)
+    check("chronicle events", s == 200 and b["data"]["count"] >= 1 and len(b["data"]["events"]) <= 5)
+    s, b = req("GET", "/chronicle?stats=1", headers=H)
+    check("chronicle stats", s == 200 and b["data"]["total"] >= 1)
+    s, b = req("GET", f"/chronicle/keys/doc_a", headers=H)
+    check("chronicle key trail", s == 200 and len(b["data"]["events"]) >= 1)
+
+    s, b = req("POST", "/cors", {"origin": "https://test-app.example.com"}, headers=H)
+    check("cors allow", s == 201 and b["data"]["added"] == "https://test-app.example.com")
+    s, b = req("GET", "/cors", headers=H)
+    check("cors list", s == 200 and "https://test-app.example.com" in b["data"]["origins"])
+    s, b = req("DELETE", "/cors?origin=https%3A%2F%2Ftest-app.example.com", headers=H)
+    check("cors disallow", s == 200)
+
+    s, b = req("POST", "/namespaces", {"name": f"ns_{suffix}"}, headers=H)
+    check("namespace create", s == 201 and "namespace" in b["data"])
+    s, b = req("GET", "/namespaces", headers=H)
+    check("namespace list", s == 200 and any(n["name"] == f"ns_{suffix}" for n in b["data"]["namespaces"]))
+    s, b = req("DELETE", f"/namespaces/ns_{suffix}", headers=H)
+    check("namespace delete", s == 200)
+
+    # ── 15f. Alias families (kv / data / hooks) ──────────────────────────────
+    print("── kv / data / hooks aliases ──")
+    s, b = req("GET", f"/kv/tx_a_{suffix}", headers=H)
+    check("kv alias get", s == 200 and b["data"]["value"] == 1)
+    s, b = req("POST", "/kv/mget", {"keys": [f"tx_a_{suffix}"]}, headers=H)
+    check("kv alias mget", s == 200 and b["data"]["items"][0]["found"] is True)
+    s, b = req("POST", "/data", {"name": f"dcoll_{suffix}"}, headers=H)
+    check("data alias create collection", s in (200, 201))
+    s, b = req("POST", f"/data/dcoll_{suffix}", {"key": "d1", "value": {"n": 1}}, headers=H)
+    check("data alias insert doc", s == 201 and b["data"]["collection"] == f"dcoll_{suffix}")
+    s, b = req("GET", f"/data/dcoll_{suffix}/d1", headers=H)
+    check("data alias get doc", s == 200 and b["data"]["value"]["n"] == 1)
+    s, b = req("DELETE", f"/data/dcoll_{suffix}/d1", headers=H)
+    check("data alias delete doc", s == 200 and b["data"]["deleted"] is True)
+    s, b = req("GET", "/hooks", headers=H)
+    check("hooks alias list", s == 200 and "webhooks" in b["data"])
+
+    # ── 15g. Realtime SSE handshake ──────────────────────────────────────────
+    print("── Realtime SSE ──")
+    try:
+        import socket
+        url = API + "/realtime"
+        r = urllib.request.Request(url, headers=H)
+        with urllib.request.urlopen(r, timeout=6) as resp:
+            first = resp.read(64).decode("utf-8", errors="replace")
+            check("realtime SSE hello event", first.startswith("event: hello") or "event: hello" in first)
+    except Exception as e:
+        check("realtime SSE hello event", False, str(e)[:80])
+
     # ── 16. AI gateway + images ─────────────────────────────────────────────
     print("── AI ──")
     s, b = req("GET", "/ai/v1/models")
