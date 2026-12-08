@@ -55,6 +55,45 @@ export function uerr(code: string, message: string, status: number, meta: Unifie
   })
 }
 
+/**
+ * uerrx — uerr() + Error Explorer recording (PRD §3 "Error Explorer").
+ *
+ * The same envelope as uerr() but ALSO writes a durable error entry for the
+ * account (code, message, status, method, path, request ID) so developers
+ * can browse API error logs at /api/errors. Recording is fire-and-forget —
+ * the response is returned immediately either way.
+ */
+export async function uerrx(
+  cred: UnifiedCredential,
+  req: NextRequest | Request,
+  code: string,
+  message: string,
+  status: number,
+): Promise<Response> {
+  const meta: UnifiedMeta = { requestId: requestId() }
+  const url = new URL(req.url)
+  fireAndForget(cred, {
+    requestId: String(meta.requestId),
+    code,
+    message,
+    status,
+    method: req.method,
+    path: url.pathname + url.search,
+    at: new Date().toISOString(),
+  })
+  return uerr(code, message, status, meta)
+}
+
+/** Record an error for the Error Explorer without building a response. */
+export function fireAndForget(cred: UnifiedCredential, entry: {
+  requestId: string; code: string; message: string; status: number
+  method?: string | null; path?: string | null; operation?: string | null; at: string
+}): void {
+  import('@/lib/error-log')
+    .then(({ recordError }) => recordError(cred.user, entry))
+    .catch(() => { /* best-effort by design */ })
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Universal credential resolution (PRD §3: API keys AND share tokens)
 // ───────────────────────────────────────────────────────────────────────────
@@ -71,6 +110,12 @@ export interface UnifiedCredential {
   permissions: Set<UnifiedPermission>
   /** Non-empty → only these collections are reachable. */
   collectionAllowList: string[] | null
+  /**
+   * Collections marked PUBLIC via /api/access (PRD Access Rules). An
+   * account-scoped read-only share token is narrowed to exactly these;
+   * null on the API-key path (owner credentials are fully scoped already).
+   */
+  publicCollections: string[] | null
 }
 
 const SCOPE_TO_PERMISSION: Record<string, UnifiedPermission> = {
@@ -129,6 +174,7 @@ export async function resolveCredential(
         kind: 'api-key',
         permissions,
         collectionAllowList: allowList.length ? allowList : null,
+        publicCollections: null,
       }
       if (!cred.permissions.has(needed)) {
         return { ok: false, res: uerr('PERMISSION_DENIED', `This API key does not grant "${needed}".`, 403) }
@@ -147,12 +193,23 @@ export async function resolveCredential(
       if (r.record.permissions.write) permissions.add('write')
       if (r.record.permissions.write) permissions.add('delete') // write tokens may delete what they write
       const scope2col: Record<string, string[] | null> = { key: [r.record.collection], collection: [r.record.collection], account: null }
+      // Access Rules (PRD §4): an account-scoped READ-only share token is
+      // narrowed to PUBLIC collections — private ones stay owner-only.
+      // Scoped tokens keep their explicit single-collection grant (granting a
+      // collection explicitly is an owner decision, private or not).
+      let effectiveAllow = scope2col[r.record.scope] ?? null
+      let publicCollections: string[] | null = null
+      if (effectiveAllow === null && needed === 'read' && !r.record.permissions.write) {
+        publicCollections = await loadPublicCollections(r.record.userId).catch(() => [])
+        effectiveAllow = publicCollections
+      }
       const cred: UnifiedCredential = {
         user: { userId: owner.userId, dbUserId: r.record.userId, apiKeyId: 'share-token', apiKeyName: `share-token:${r.record.tokenPrefix}`, isAdmin: false },
         kind: 'share-token',
         shareToken: r.record,
         permissions,
-        collectionAllowList: scope2col[r.record.scope] ?? null,
+        collectionAllowList: effectiveAllow,
+        publicCollections,
       }
       // Explicit permission re-check (defense in depth — resolveShareToken
       // already checked, but the audit demands every route re-verify).
@@ -187,12 +244,21 @@ export async function resolveCredential(
     if (r.record.permissions.write) permissions.add('write')
     if (r.record.permissions.write) permissions.add('delete')
     const scope2col: Record<string, string[] | null> = { key: [r.record.collection], collection: [r.record.collection], account: null }
+    // Access Rules: account-scoped READ-only share tokens read PUBLIC
+    // collections only (see the Bearer path above for the rationale).
+    let effectiveAllow = scope2col[r.record.scope] ?? null
+    let publicCollections: string[] | null = null
+    if (effectiveAllow === null && needed === 'read' && !r.record.permissions.write) {
+      publicCollections = await loadPublicCollections(r.record.userId).catch(() => [])
+      effectiveAllow = publicCollections
+    }
     const cred: UnifiedCredential = {
       user: { userId: owner.userId, dbUserId: r.record.userId, apiKeyId: 'share-token', apiKeyName: `share-token:${r.record.tokenPrefix}`, isAdmin: false },
       kind: 'share-token',
       shareToken: r.record,
       permissions,
-      collectionAllowList: scope2col[r.record.scope] ?? null,
+      collectionAllowList: effectiveAllow,
+      publicCollections,
     }
     if (!cred.permissions.has(needed)) {
       return { ok: false, res: uerr('PERMISSION_DENIED', `This share token does not grant "${needed}".`, 403) }
@@ -204,6 +270,24 @@ export async function resolveCredential(
 }
 
 /** Enforce the credential's collection allow-list on a target collection. */
+/**
+ * Access Rules loader: the owner's PUBLIC collections (from __access__).
+ * Narrows account-scoped read-only share tokens to public reads. Best-effort
+ * — on any failure the empty result means "no public collections", the safe
+ * default (nothing extra becomes readable).
+ */
+async function loadPublicCollections(dbUserId: string): Promise<string[]> {
+  const { findUserByDbId } = await import('@/lib/data-store')
+  const owner = findUserByDbId(dbUserId)
+  if (!owner) return []
+  const { listKeys } = await import('@/lib/kv')
+  const reader = { userId: owner.userId, dbUserId: owner.id, apiKeyId: 'system', apiKeyName: 'access-rules', isAdmin: false } as AuthenticatedUser
+  const rules = await listKeys(reader, '__access__').catch(() => [])
+  return rules
+    .filter((r) => r.key.startsWith('acc:') && (r.value as { access?: string })?.access === 'public')
+    .map((r) => r.key.slice(4))
+}
+
 export function checkCollectionAllowed(cred: UnifiedCredential, collection: string): string | null {
   if (cred.collectionAllowList && !cred.collectionAllowList.includes(collection)) {
     return `This credential can only access collections: ${cred.collectionAllowList.join(', ')}.`

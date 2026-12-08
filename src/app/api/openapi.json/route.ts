@@ -551,8 +551,73 @@ const SPEC = {
   },
 }
 
+/**
+ * GET /api/openapi.json
+ *
+ * The hand-authored SPEC (rich schemas, examples, request bodies) is the
+ * BASE; every endpoint registered in UNIFIED_ENDPOINTS (the same array
+ * llms.txt and /docs generate from) is merged in — hand-written entries
+ * win, registry entries fill every gap. Result: the OpenAPI document can
+ * no longer drift from the implemented routes (PRD §3: "OpenAPI —
+ * automatically generated API specification").
+ */
+
+import { UNIFIED_ENDPOINTS } from '@/lib/api-registry'
+
 export async function GET() {
-  return NextResponse.json(SPEC, {
+  // Registry → OpenAPI operation stubs.
+  const generated: Record<string, Record<string, unknown>> = {}
+  for (const e of UNIFIED_ENDPOINTS) {
+    generated[e.path] ??= {}
+    const method = e.method.toLowerCase()
+    if (generated[e.path][method]) continue // first registration wins
+    // Query params from the registry docs.
+    const parameters = (e.params ?? []).map((p) => ({
+      name: p.name,
+      in: 'query',
+      required: !!p.required,
+      description: p.description,
+      schema: { type: 'string' },
+    }))
+    // Path params auto-derived from {placeholders} in the path.
+    const pathParams = [...e.path.matchAll(/\{([^}]+)\}/g)].map((m) => ({
+      name: m[1],
+      in: 'path',
+      required: true,
+      description: `${m[1]} identifier`,
+      schema: { type: 'string' },
+    }))
+    generated[e.path][method] = {
+      summary: e.summary,
+      description: e.response ? `Response: ${e.response}` : undefined,
+      security: e.auth === 'none' ? [] : [{ bearerAuth: [] }, { shareTokenHeader: [] }],
+      parameters: [...pathParams, ...parameters],
+      responses: {
+        '200': { description: 'Success — { success: true, data, meta }' },
+        '400': { description: 'Validation error — { success: false, error: { code, message } }' },
+        '401': { description: 'Authentication required' },
+        '403': { description: 'Permission denied' },
+        '404': { description: 'Not found' },
+      },
+    }
+  }
+
+  // Merge: hand-written paths win, generated entries fill the gaps.
+  const spec = JSON.parse(JSON.stringify(SPEC)) as typeof SPEC & { components: { securitySchemes: Record<string, unknown> } }
+  spec.paths = { ...generated, ...spec.paths }
+
+  // Both credential schemes are declared (PRD §3: one auth system).
+  spec.components.securitySchemes = {
+    ...spec.components.securitySchemes,
+    shareTokenHeader: {
+      type: 'apiKey',
+      in: 'header',
+      name: 'X-Share-Token',
+      description: 'Share token (stok_…) — also accepted as a Bearer credential. Permission-checked everywhere: public never means write.',
+    },
+  }
+
+  return NextResponse.json(spec, {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=300',

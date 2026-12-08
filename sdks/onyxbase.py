@@ -318,44 +318,6 @@ class OnyxBase:
     def ai_image(self, prompt: str, model: str = "gpt-image-2", n: int = 1, size: str = "1024x1024"):
         return self._req("POST", "/ai/v1/images/generations", {"model": model, "prompt": prompt, "n": n, "size": size})
 
-    # ── Functions (client-side execution ecosystem, PRD §4) ──────────────────
-    def functions_list(self):
-        return self._req("GET", "/functions")
-
-    def functions_create(self, name: str, code: str, description: str | None = None,
-                         params: list | None = None, permission: str = "private"):
-        return self._req("POST", "/functions", {
-            "name": name, "code": code, "description": description,
-            "params": params or [], "permission": permission,
-        })
-
-    def functions_get(self, name: str):
-        return self._req("GET", f"/functions/{urllib.parse.quote(name, safe='')}")
-
-    def functions_save_version(self, name: str, code: str, description: str | None = None):
-        return self._req("PUT", f"/functions/{urllib.parse.quote(name, safe='')}", {"code": code, "description": description})
-
-    def functions_update(self, name: str, patch: dict):
-        return self._req("PATCH", f"/functions/{urllib.parse.quote(name, safe='')}", patch)
-
-    def functions_run(self, name: str, input: dict | None = None):
-        """Returns the definition + invocation snippets — functions execute
-        CLIENT-SIDE by design (PRD: browser-side execution, no server compute)."""
-        return self._req("POST", f"/functions/{urllib.parse.quote(name, safe='')}/run", input or {})
-
-    def functions_export(self, name: str):
-        return self._req("GET", f"/functions/{urllib.parse.quote(name, safe='')}/export")
-
-    def functions_import(self, functions: list[dict] | dict, force: bool = False):
-        body = {"functions": functions} if isinstance(functions, list) else functions
-        return self._req("POST", "/functions/import", body, params={"force": "1"} if force else None)
-
-    def functions_templates(self):
-        return self._req("GET", "/functions/templates")
-
-    def functions_delete(self, name: str):
-        return self._req("DELETE", f"/functions/{urllib.parse.quote(name, safe='')}")
-
     # ── Vault (encrypted secrets, PRD §2) ────────────────────────────────────
     def vault_list(self, group: str | None = None):
         return self._req("GET", "/vault", params={"group": group} if group else None)
@@ -531,3 +493,56 @@ class OnyxBase:
 
     def cors_disallow(self, origin: str):
         return self._req("DELETE", "/cors", params={"origin": origin})
+
+    # ── Buckets (PRD §1 file-storage spaces) ────────────────────────────────
+    def buckets_list(self):
+        return self._req("GET", "/buckets")
+
+    def buckets_create(self, name: str, access: str = "public"):
+        return self._req("POST", "/buckets", {"name": name, "access": access})
+
+    def buckets_get(self, name: str):
+        return self._req("GET", f"/buckets/{urllib.parse.quote(name, safe='')}")
+
+    def buckets_update_access(self, name: str, access: str):
+        return self._req("PATCH", f"/buckets/{urllib.parse.quote(name, safe='')}", {"access": access})
+
+    def buckets_delete(self, name: str):
+        return self._req("DELETE", f"/buckets/{urllib.parse.quote(name, safe='')}")
+
+    # ── Error Explorer (PRD §3) ──────────────────────────────────────────────
+    def errors_list(self, limit: int | None = None, offset: int | None = None,
+                    code: str | None = None, status: int | None = None,
+                    since: str | None = None, path: str | None = None):
+        params = {k: v for k, v in {"limit": limit, "offset": offset, "code": code,
+                                    "status": status, "since": since, "path": path}.items() if v is not None}
+        return self._req("GET", "/errors", params=params or None)
+
+    def errors_stats(self):
+        return self._req("GET", "/errors", params={"stats": "1"})
+
+    def errors_by_request_id(self, request_id: str):
+        return self._req("GET", f"/errors/{urllib.parse.quote(request_id, safe='')}")
+
+    def errors_clear(self, before: str | None = None):
+        return self._req("DELETE", "/errors", params={"before": before} if before else None)
+
+    # ── Usage Analytics (PRD §3) ────────────────────────────────────────────
+    def analytics_overview(self, days: int = 7):
+        return self._req("GET", "/analytics", params={"days": days})
+
+    def analytics_summary(self, days: int = 7):
+        return self._req("GET", "/analytics", params={"days": days, "summary": "1"})
+
+    # ── Access Rules (PRD §4) ──────────────────────────────────────────────
+    def access_list(self):
+        return self._req("GET", "/access")
+
+    def access_get(self, collection: str):
+        return self._req("GET", f"/access/{urllib.parse.quote(collection, safe='')}")
+
+    def access_set(self, collection: str, access: str):
+        return self._req("PUT", f"/access/{urllib.parse.quote(collection, safe='')}", {"access": access})
+
+    def access_reset(self, collection: str):
+        return self._req("DELETE", f"/access/{urllib.parse.quote(collection, safe='')}")

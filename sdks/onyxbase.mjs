@@ -330,54 +330,6 @@ export class OnyxBase {
     }
   }
 
-  // ── Functions (client-side execution ecosystem, PRD §4) ──────────────────
-  get functions() {
-    const self = this
-    return {
-      /** List function metadata (code via get()). */
-      async list() { return self._req('GET', '/functions') },
-      /** Create { name, code, description?, params?, permission? }. */
-      async create(opts) { return self._req('POST', '/functions', opts) },
-      /** One function: full code + version history. */
-      async get(name) { return self._req('GET', `/functions/${encodeURIComponent(name)}`) },
-      /** Save a NEW version { code, description? } (old version archived). */
-      async saveVersion(name, { code, description }) { return self._req('PUT', `/functions/${encodeURIComponent(name)}`, { code, description }) },
-      /** Update metadata { description?, permission?, params? }. */
-      async update(name, patch) { return self._req('PATCH', `/functions/${encodeURIComponent(name)}`, patch) },
-      /** Definition + invocation snippets (execution is client-side BY DESIGN). */
-      async run(name, input) { return self._req('POST', `/functions/${encodeURIComponent(name)}/run`, input ?? {}) },
-      /** Export one function as portable JSON. */
-      async export(name) { return self._req('GET', `/functions/${encodeURIComponent(name)}/export`) },
-      /** Import functions (single {name, code} or { functions: [...] }; ?force=1). */
-      async import(functions, { force } = {}) {
-        const body = Array.isArray(functions) ? { functions } : functions
-        return self._req('POST', `/functions/import${force ? '?force=1' : ''}`, body)
-      },
-      /** Starter templates. */
-      async templates() { return self._req('GET', '/functions/templates') },
-      /** Delete the function + all archived versions. */
-      async remove(name) { return self._req('DELETE', `/functions/${encodeURIComponent(name)}`) },
-      /**
-       * Fetch a function AND execute it IN THE BROWSER (PRD: functions run
-       * client-side — no server compute). The code must export a default
-       * async function; `this` is the SDK client (this.kv.get / this.kv.set …).
-       */
-      async execute(name, input = {}) {
-        const fn = await self.functions.get(name)
-        const code = fn.data?.function?.code ?? fn.function?.code
-        if (!code) throw new Error(`OnyxBase: function "${name}" has no code`)
-        const blob = new Blob([code], { type: 'text/javascript' })
-        const url = URL.createObjectURL(blob)
-        try {
-          const mod = await import(url) // browser/Node 18+ dynamic import of blob URL
-          const run = mod.default
-          if (typeof run !== 'function') throw new Error('OnyxBase: function code must `export default async function run(input)`')
-          return { ok: true, result: await run.call(self, input), executed: 'client-side' }
-        } finally { URL.revokeObjectURL(url) }
-      },
-    }
-  }
-
   // ── Vault (encrypted secrets, PRD §2) ────────────────────────────────────
   get vault() {
     const self = this
@@ -566,6 +518,59 @@ export class OnyxBase {
       async set(origins) { return self._req('PUT', '/cors', { origins }) },
       async allow(origin) { return self._req('POST', '/cors', { origin }) },
       async disallow(origin) { return self._req('DELETE', `/cors?origin=${encodeURIComponent(origin)}`) },
+    }
+  }
+
+  // ── Buckets (PRD §1 file-storage spaces) ────────────────────────────────
+  get buckets() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/buckets') },
+      async create(name, access = 'public') { return self._req('POST', '/buckets', { name, access }) },
+      async get(name) { return self._req('GET', `/buckets/${encodeURIComponent(name)}`) },
+      async updateAccess(name, access) { return self._req('PATCH', `/buckets/${encodeURIComponent(name)}`, { access }) },
+      async remove(name) { return self._req('DELETE', `/buckets/${encodeURIComponent(name)}`) },
+    }
+  }
+
+  // ── Error Explorer (PRD §3) ──────────────────────────────────────────────
+  get errors() {
+    const self = this
+    return {
+      async list({ limit, offset, code, status, since, path } = {}) {
+        const q = new URLSearchParams()
+        if (limit) q.set('limit', limit)
+        if (offset) q.set('offset', offset)
+        if (code) q.set('code', code)
+        if (status) q.set('status', status)
+        if (since) q.set('since', since)
+        if (path) q.set('path', path)
+        const qs = q.toString()
+        return self._req('GET', `/errors${qs ? '?' + qs : ''}`)
+      },
+      async stats() { return self._req('GET', '/errors?stats=1') },
+      async byRequestId(requestId) { return self._req('GET', `/errors/${encodeURIComponent(requestId)}`) },
+      async clear(before) { return self._req('DELETE', `/errors${before ? '?before=' + encodeURIComponent(before) : ''}`) },
+    }
+  }
+
+  // ── Usage Analytics (PRD §3) ────────────────────────────────────────────
+  get analytics() {
+    const self = this
+    return {
+      async overview(days = 7) { return self._req('GET', `/analytics?days=${days}`) },
+      async summary(days = 7) { return self._req('GET', `/analytics?days=${days}&summary=1`) },
+    }
+  }
+
+  // ── Access Rules (PRD §4) ────────────────────────────────────────────────
+  get access() {
+    const self = this
+    return {
+      async list() { return self._req('GET', '/access') },
+      async get(collection) { return self._req('GET', `/access/${encodeURIComponent(collection)}`) },
+      async set(collection, access) { return self._req('PUT', `/access/${encodeURIComponent(collection)}`, { access }) },
+      async reset(collection) { return self._req('DELETE', `/access/${encodeURIComponent(collection)}`) },
     }
   }
 }

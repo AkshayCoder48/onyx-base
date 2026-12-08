@@ -384,27 +384,6 @@ def main():
         n = sum(len(v) for v in paths.values())
         check(f"openapi documents {n}+ operations", n >= 60)
 
-    # ── 15b. Functions (client-side ecosystem) ──────────────────────────────
-    print("── Functions ──")
-    s, b = req("POST", "/functions", {"name": f"sq_{suffix}", "code": "export default async function run(i){ return { v: i.x * i.x } }", "description": "test fn"}, headers=H)
-    check("function create", s == 201 and b["data"]["function"]["version"] == 1)
-    s, b = req("PUT", f"/functions/sq_{suffix}", {"code": "export default async function run(i){ return { v: i.x ** 3 } }"}, headers=H)
-    check("function new version", s == 200 and b["data"]["function"]["version"] == 2)
-    s, b = req("GET", f"/functions/sq_{suffix}", headers=H)
-    check("function get has code + history", "code" in b["data"]["function"] and len(b["data"]["history"]) == 1)
-    s, b = req("POST", f"/functions/sq_{suffix}/run", {}, headers=H)
-    check("function run returns definition (client-side)", s == 200 and "invocation" in b["data"])
-    s, b = req("GET", f"/functions/sq_{suffix}/export", headers=H)
-    check("function export", s == 200 and "function" in b["data"])
-    s, b = req("POST", "/functions", {"name": f"leaky_{suffix}", "code": "const t = \"1234567890:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\";"}, headers=H)
-    check("function credential guard 422", s == 422)
-    s, b = req("GET", "/functions/templates", headers=H)
-    check("function templates", s == 200 and b["data"]["count"] >= 3)
-    s, b = req("POST", "/functions/import", {"functions": [{"name": f"tmp_{suffix}", "code": "export default async function run(){ return 1 }"}]}, headers=H)
-    check("function import", s in (200, 201) and b["data"]["imported"] == 1)
-    s, b = req("DELETE", f"/functions/sq_{suffix}", headers=H)
-    check("function delete", s == 200 and b["data"]["deleted"] is True)
-
     # ── 15c. Vault ───────────────────────────────────────────────────────────
     print("── Vault ──")
     s, b = req("POST", "/vault", {"name": f"SKY_{suffix}", "value": "super-secret-value", "group": "app"}, headers=H)
@@ -513,6 +492,58 @@ def main():
             check("realtime SSE hello event", first.startswith("event: hello") or "event: hello" in first)
     except Exception as e:
         check("realtime SSE hello event", False, str(e)[:80])
+
+    # ── 15h. Buckets / access rules / errors / analytics / openapi-merge ──
+    print("── Buckets / access / errors / analytics ──")
+    s, b = req("POST", "/buckets", {"name": f"bkt_{suffix}", "access": "public"}, headers=H)
+    check("bucket create", s == 201 and b["data"]["bucket"]["access"] == "public")
+    s, b = req("GET", "/buckets", headers=H)
+    check("bucket list", s == 200 and any(x["name"] == f"bkt_{suffix}" for x in b["data"]["buckets"]))
+    s, b = req("PATCH", f"/buckets/bkt_{suffix}", {"access": "private"}, headers=H)
+    check("bucket access patch", s == 200 and b["data"]["bucket"]["access"] == "private")
+    s, b = req("DELETE", f"/buckets/bkt_{suffix}", headers=H)
+    check("bucket delete", s == 200 and b["data"]["deleted"] is True)
+
+    s, b = req("PUT", f"/access/relx_{suffix}", {"access": "public"}, headers=H)
+    check("access rule set public", s == 200 and b["data"]["access"] == "public")
+    s, b = req("GET", "/access", headers=H)
+    rule = next((r for r in b["data"]["rules"] if r["collection"] == f"relx_{suffix}"), None)
+    check("access rule listed", rule is not None and rule["access"] == "public")
+    check("access listing hides system collections", all(not r["collection"].startswith("__") for r in b["data"]["rules"]))
+    s, b = req("DELETE", f"/access/relx_{suffix}", headers=H)
+    check("access rule reset", s == 200 and b["data"]["access"] == "private")
+
+    # Error Explorer: trigger a 400 on /api/keys, then find it logged.
+    s, b = req("POST", "/keys", {"value": 1}, headers=H)
+    check("error-triggering request 400s", s == 400)
+    time.sleep(1.5)
+    s, b = req("GET", "/errors?limit=10", headers=H)
+    hit = next((e for e in b["data"]["errors"] if e["code"] == "VALIDATION_ERROR" and e["path"] == "/api/keys"), None)
+    check("error explorer records the 400", s == 200 and hit is not None)
+    if hit:
+        s, b = req("GET", f"/errors/{hit['requestId']}", headers=H)
+        check("error trail by request ID", s == 200 and b["data"]["count"] >= 1)
+    s, b = req("GET", "/errors?stats=1", headers=H)
+    check("error stats aggregate", s == 200 and b["data"]["total"] >= 1 and any(c["name"] == "VALIDATION_ERROR" for c in b["data"]["byCode"]))
+    s, b = req("DELETE", "/errors", headers=H)
+    check("error log clear", s == 200 and b["data"]["cleared"] is True)
+
+    s, b = req("GET", "/analytics?days=7", headers=H)
+    check("analytics overview", s == 200 and b["data"]["requests"]["total"] >= 1 and "storage" in b["data"] and "bandwidth" in b["data"])
+    s, b = req("GET", "/analytics?days=7&summary=1", headers=H)
+    check("analytics summary", s == 200 and "errorRate" in b["data"] and "deliveredBytes" in b["data"])
+
+    # OpenAPI: registry merge — the new endpoints must appear.
+    rq = urllib.request.Request(BASE + "/api/openapi.json")
+    with urllib.request.urlopen(rq, timeout=30) as res:
+        spec = json.loads(res.read())
+    paths = spec.get("paths", {})
+    for probe in ["/api/buckets", "/api/errors", "/api/analytics", "/api/access", "/api/vault", "/api/chronicle", "/api/realtime"]:
+        check(f"openapi covers {probe}", probe in paths)
+    check("openapi declares shareTokenHeader scheme", "shareTokenHeader" in spec["components"]["securitySchemes"])
+    check("openapi functions module removed", "/api/functions" not in paths)
+    n = sum(len(v) for v in paths.values())
+    check(f"openapi documents {n}+ operations", n >= 120)
 
     # ── 16. AI gateway + images ─────────────────────────────────────────────
     print("── AI ──")

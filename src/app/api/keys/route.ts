@@ -22,7 +22,11 @@ export const maxDuration = 60
  *   Returns: the stored record view { key, value, valueType, collection,
  *   updatedAt, createdAt, expiresAt, durable }.
  */
-export async function POST(req: NextRequest) {
+/**
+ * POST /api/keys — set (upsert) a key. Errors are ALSO recorded in the
+ * account's Error Explorer log (/api/errors, PRD §3) via wrapWithErrors.
+ */
+const POST_RAW = async (req: NextRequest) => {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -117,3 +121,35 @@ export async function DELETE(req: NextRequest) {
   if (!r.removed) return uerr('KEY_NOT_FOUND', `Key "${key}" not found in collection "${collection}".`, 404)
   return uok({ deleted: true, key, collection, durable: r.durable })
 }
+
+/** Wrap a route handler so every error envelope it returns is also recorded
+ *  in the Error Explorer (durable, queryable by request ID). */
+async function wrapWithErrors(req: NextRequest, fn: (r: NextRequest) => Promise<Response>): Promise<Response> {
+  const res = await fn(req)
+  if (res.status >= 400) {
+    try {
+      const body = await res.clone().json().catch(() => null) as { error?: { code?: string; message?: string }; meta?: { requestId?: string } } | null
+      if (body?.error?.code) {
+        const { authenticate } = await import('@/lib/auth')
+        const authHeader = req.headers.get('authorization') ?? ''
+        const user = authHeader.startsWith('Bearer ') ? await authenticate(authHeader).catch(() => null) : null
+        if (user) {
+          const { recordError } = await import('@/lib/error-log')
+          const url = new URL(req.url)
+          recordError(user, {
+            requestId: String(body.meta?.requestId ?? ''),
+            code: String(body.error.code),
+            message: String(body.error.message ?? ''),
+            status: res.status,
+            method: req.method,
+            path: url.pathname + url.search,
+            at: new Date().toISOString(),
+          }).catch(() => {})
+        }
+      }
+    } catch { /* recording is best-effort */ }
+  }
+  return res
+}
+
+export async function POST(req: NextRequest) { return wrapWithErrors(req, POST_RAW) }
