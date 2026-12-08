@@ -68,7 +68,16 @@ export function DatabaseView() {
   const activeCollection = useOnyxBase((s) => s.activeCollection)
   const setCollection = useOnyxBase((s) => s.setCollection)
 
-  const [search, setSearch] = useState('')
+  const [searchInput, setSearch] = useState('')
+  // PERF (PRD §7 "debounced search"): the search filter JSON.stringifies
+  // every held record on EVERY keystroke — at 10k+ records that froze the
+  // tab on low-end devices. 150ms debounce: filtering runs at typing speed,
+  // not keystroke speed.
+  const [search, setSearchDebounced] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setSearchDebounced(searchInput), 150)
+    return () => clearTimeout(t)
+  }, [searchInput])
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('updatedAt')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
@@ -112,9 +121,16 @@ export function DatabaseView() {
     }
     const q = search.trim().toLowerCase()
     if (q) {
-      list = list.filter(
-        (r) => r.key.toLowerCase().includes(q) || JSON.stringify(r.value).toLowerCase().includes(q),
-      )
+      // Key matches are cheap; value matches stringify — only pay for rows
+      // that did NOT match on key, and only while a query is active.
+      list = list.filter((r) => {
+        if (r.key.toLowerCase().includes(q)) return true
+        try {
+          return JSON.stringify(r.value).toLowerCase().includes(q)
+        } catch {
+          return false
+        }
+      })
     }
     return list
   }, [data, activeCollection, typeFilter, search])

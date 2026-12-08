@@ -1651,6 +1651,7 @@ export function restoreIdentityFromBackup(rawJson: string): {
   }
 
   // ── v2: restore logs (match by id) ──
+  // (log counters cache invalidated at the end of this restore — see below)
   if (Array.isArray(parsed.logs)) {
     for (const l of parsed.logs) {
       if (!l || !l.id) continue
@@ -1668,6 +1669,10 @@ export function restoreIdentityFromBackup(rawJson: string): {
       logsRestored++
     }
   }
+
+  // PERF cache hygiene: foreign logs were just appended — drop the lazy
+  // per-user log counters so the cap-trim bookkeeping rebuilds from truth.
+  invalidateLogCounters()
 
   // ── v2: restore files (match by id) ──
   if (Array.isArray(parsed.files)) {
@@ -2395,7 +2400,7 @@ function restoreAccountManifest(m: AccountManifest): {
     } // end V7 engine-else branch
   }
 
-  // Logs: append-only union by id.
+  // Logs: append-only union by id. (counter cache invalidated after merge)
   for (const l of asArray<LogEntry>(m.logs)) {
     if (!l || !l.id) continue
     if (store.logs.some((x) => x.id === l.id)) continue
@@ -2412,6 +2417,10 @@ function restoreAccountManifest(m: AccountManifest): {
     logsRestored++
     dirty = true
   }
+
+  // PERF cache hygiene: logs were just merged in — invalidate the lazy
+  // per-user log counters (rebuilt on next addLog).
+  invalidateLogCounters()
 
   // Files: add missing (unless tombstoned), overwrite when remote is newer
   // (keeping the higher download counter).
@@ -3209,6 +3218,8 @@ function syncRoundRunner(userId: string): Promise<boolean> {
  * round otherwise. Bounded: a pathological write-forever stream can chain at
  * most a few rounds before we return honestly (the kv gate caps the wait).
  */
+const skipDeferRide = new Set<string>()
+
 async function awaitSyncIncludingMine(userId: string): Promise<boolean> {
   for (let round = 0; round < 4; round++) {
     const active = syncActive.get(userId)
@@ -3225,7 +3236,7 @@ async function awaitSyncIncludingMine(userId: string): Promise<boolean> {
       const lastRoundCost = lastSyncDurationMs.get(userId) ?? 0
       const recentlyEnded = Date.now() - lastEnd < SYNC_DEFER_WINDOW_MS
       const roundsAreExpensive = lastRoundCost >= SYNC_DEFER_MIN_ROUND_MS
-      if (recentlyEnded && roundsAreExpensive && syncPending.has(userId)) {
+      if (recentlyEnded && roundsAreExpensive && syncPending.has(userId) && !skipDeferRide.has(userId)) {
         armDebouncedSync(userId)
         const ok = await awaitNextSyncRound(userId, 2500)
         if (!syncPending.has(userId)) {
@@ -3293,8 +3304,16 @@ export async function flushAccountSync(userId: string): Promise<boolean> {
 export async function awaitDurabilityGate(
   userId: string,
   what: string,
-  opts?: { budgetMs?: number },
+  opts?: { budgetMs?: number; strict?: boolean },
 ): Promise<boolean> {
+  // STRICT (file uploads): skip the adaptive deferred-ride coalescing. A
+  // file record lives in store.files and rides the CORE doc (not the
+  // engine's pending ops) — a debounced round that raced the push could
+  // sweep the pending flag while pinning a core built BEFORE the push,
+  // answering durable=true without the file in the durable state (the
+  // vanishing-upload bug). Strict gates start their own round.
+  if (opts?.strict) skipDeferRide.add(userId)
+  else skipDeferRide.delete(userId)
   // Budget: how long the caller is willing to WAIT for the durability pin.
   // Default 22s (KV writes — the product's core "a success response means
   // persisted" contract). File uploads pass a SHORT budget (4s): the file
@@ -4032,6 +4051,22 @@ export function deleteCollection(dbUserId: string, name: string, chatId?: string
 
 // ─── Log operations ──────────────────────────────────────────────────────────
 
+/** Per-user log counters (the incremental cap-trim bookkeeping). Survives
+ *  hot reloads via globalThis like the store itself; rebuilt lazily. */
+export function invalidateLogCounters(): void {
+  globalForLogCounters.__onyxLogCounters = undefined
+}
+
+const globalForLogCounters = globalThis as unknown as { __onyxLogCounters?: Map<string, number> }
+function userLogCounters(): Map<string, number> {
+  if (!globalForLogCounters.__onyxLogCounters) {
+    const m = new Map<string, number>()
+    for (const l of store.logs) m.set(l.userId, (m.get(l.userId) ?? 0) + 1)
+    globalForLogCounters.__onyxLogCounters = m
+  }
+  return globalForLogCounters.__onyxLogCounters
+}
+
 export function addLog(opts: {
   dbUserId: string
   action: string
@@ -4053,11 +4088,20 @@ export function addLog(opts: {
   store.logs.push(entry)
   // Cap logs at 200 per user: logs ride inside every manifest upload, so an
   // unbounded log tail directly taxes every write's latency.
-  const userLogs = store.logs.filter((l) => l.userId === opts.dbUserId)
-  if (userLogs.length > 200) {
-    const keep = userLogs.slice(-200).map((l) => l.id)
-    store.logs = store.logs.filter((l) => l.userId !== opts.dbUserId || keep.includes(l.id))
+  // PERF: incremental trim — the old shape re-filtered ALL logs twice per
+  // addLog call (O(totalLogs) on EVERY logged operation; a 10k-record
+  // import burned 10k full scans). A per-user counter trims in O(findIdx),
+  // dropping the OLDEST entry for that user from the front.
+  const logCountByUser = userLogCounters()
+  let userCount = (logCountByUser.get(opts.dbUserId) ?? 0) + 1
+  if (userCount > 200) {
+    const firstIdx = store.logs.findIndex((l) => l.userId === opts.dbUserId)
+    if (firstIdx !== -1) {
+      store.logs.splice(firstIdx, 1)
+      userCount = 200
+    }
   }
+  logCountByUser.set(opts.dbUserId, userCount)
   saveToDisk()
   // NOTE: deliberately NO scheduleAccountSync here. Logs ride the next
   // content pin (they're excluded from the content short-circuit hash, so a

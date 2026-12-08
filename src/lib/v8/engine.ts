@@ -273,14 +273,27 @@ function buildCollectionDoc(
   return { cloudkv: true, kind: 'v8-collection', version: 8, userId, collection, shard: { i: shardI, n: shardN }, entries: docEntries }
 }
 
-/** Shard split for a collection given its serialized size (1 file per ≤ target). */
+/**
+ * Shard split for a collection given its serialized size (1 file per ≤ target).
+ *
+ * ROUNDING TO A POWER OF TWO (perf overhaul): a linear shard count (31, 32,
+ * 33 …) re-partitions on nearly every growth step during a bulk load, and a
+ * re-partition invalidates the bucket cache → ALL shards re-serialize and
+ * re-upload — that churn was a top term of the 1M-key bulk-load cost. Powers
+ * of two re-partition only at log₂N boundaries (1→2→4→8→16→32→64), so a
+ * growing table pays ~7 full re-uploads instead of dozens; between those,
+ * writes keep the change-only single-shard upload.
+ */
 function targetShardCount(rawBytes: number, keys: number): number {
   if (rawBytes <= V8_SHARD_TARGET_BYTES) return 1
   const byBytes = Math.ceil(rawBytes / V8_SHARD_TARGET_BYTES)
   // Guard pathological shapes: 1 key of 10MB shatters into nothing useful —
   // keys bound the shard count (a shard needs at least one key).
   const byKeys = Math.max(1, keys)
-  return Math.max(1, Math.min(V8_MAX_SHARDS, Math.min(byBytes, byKeys)))
+  const n = Math.max(1, Math.min(V8_MAX_SHARDS, Math.min(byBytes, byKeys)))
+  // Round DOWN to a power of two (never above the honest cap; a slightly
+  // larger shard is far cheaper than the re-partition churn it avoids).
+  return n >= 2 ? 2 ** Math.floor(Math.log2(n)) : 1
 }
 
 // ─── The engine ─────────────────────────────────────────────────────────────

@@ -42,10 +42,14 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
-  const { listKeys } = await import('@/lib/kv')
-  const items = await listKeys(cred.cred.user, 'default')
-  const counters = items
-    .filter((i) => i.key.startsWith('ctr:'))
-    .map((i) => ({ name: i.key.slice(4), ...(typeof i.value === 'object' && i.value !== null ? (i.value as CounterDoc) : { total: i.value }) }))
+  const { listKeysRaw } = await import('@/lib/kv')
+  // PERF: raw listing — only ctr:* rows are parsed (the old path parsed
+  // every value in the collection to serve a few counters).
+  const items = (await listKeysRaw(cred.cred.user, 'default')).filter((i) => i.key.startsWith('ctr:'))
+  const counters = items.map((i) => {
+    let v: unknown
+    try { v = JSON.parse(i.value) } catch { v = i.value }
+    return { name: i.key.slice(4), ...(typeof v === 'object' && v !== null ? (v as CounterDoc) : { total: v }) }
+  })
   return uok({ counters, count: counters.length, grandTotal: counters.reduce((n, c) => n + Number(c.total ?? 0), 0) })
 }

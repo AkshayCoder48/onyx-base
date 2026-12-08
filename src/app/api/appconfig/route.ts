@@ -18,10 +18,16 @@ export const maxDuration = 60
 export async function GET(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
-  const { listKeys } = await import('@/lib/kv')
-  const items = (await listKeys(cred.cred.user, 'default')).filter((i) => i.key.startsWith('cfg:'))
+  const { listKeysRaw } = await import('@/lib/kv')
+  // PERF: raw listing — parse only cfg: rows (the old path parsed the whole
+  // default collection to serve a config page).
+  const items = (await listKeysRaw(cred.cred.user, 'default')).filter((i) => i.key.startsWith('cfg:'))
   return uok({
-    entries: items.map((i) => ({ key: i.key.slice(4), value: i.value, updatedAt: i.updatedAt })),
+    entries: items.map((i) => {
+      let v: unknown
+      try { v = JSON.parse(i.value) } catch { v = i.value }
+      return { key: i.key.slice(4), value: v, updatedAt: i.updatedAt }
+    }),
     count: items.length,
   })
 }

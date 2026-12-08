@@ -37,7 +37,15 @@ export const GET = withApiHandler({
     // fresh=1 (post-mutation refetch): force a real tip check so the boot
     // payload reflects a write pinned milliseconds ago on another instance.
     const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
-    const records = await listKeysWithRehydrate(user, undefined, { forceFresh })
+    // PERF (PRD §7/§8): the boot payload used to ship EVERY record — at
+    // 100k+ keys the dashboard transferred + held megabytes it never
+    // rendered at once (the UI lists one page at a time). The boot now
+    // carries the most recent 200 record views (by updatedAt) + the exact
+    // total; deeper pages load via the paginated /api/keys?offset= route.
+    const allRecords = await listKeysWithRehydrate(user, undefined, { forceFresh })
+    const records = allRecords.length > 200
+      ? [...allRecords].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)).slice(0, 200)
+      : allRecords
     const stats = getStats(user.dbUserId)
     const analytics = getAnalytics(user.dbUserId)
     const collections = listCollections(user.dbUserId).map((c) => ({
@@ -79,7 +87,10 @@ export const GET = withApiHandler({
       },
       records: {
         records,
-        count: records.length,
+        // The TRUE total (pre-cap) — the capped `records` above are the
+        // recent window; the exact count drives dashboard counts/UI badges.
+        count: allRecords.length,
+        capped: allRecords.length > records.length,
       },
       stats,
       analytics,

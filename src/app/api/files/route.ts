@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
       const status = /not available|not configured|incomplete/i.test(msg) ? 503 : /exceeds|limit|too large|too big/i.test(msg) ? 413 : 502
       return uerr('UPLOAD_FAILED', msg, status as 413 | 502 | 503)
     }
-    const durable = await awaitDurabilityGate(user.userId, 'file.upload').catch(() => false)
+    const durable = await awaitDurabilityGate(user.userId, 'file.upload', { strict: true }).catch(() => false)
     const origin = new URL(req.url).origin
     const f = result.record
     const view = { id: f.fileId, fileId: f.fileId, fileName: f.fileName, mimeType: f.mimeType, size: f.size, storageMode: f.storageMode ?? 'server', bucket: f.bucket ?? null, label: f.label, isPublic: f.isPublic, downloads: f.downloads, createdAt: f.createdAt, url: `${origin}/f/${f.fileId}` }

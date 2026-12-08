@@ -1564,6 +1564,15 @@ export interface PinAccountIndexOpts {
    * the direct edit fails (pin moved / deleted / foreign).
    */
   assumePinnedMessageId?: number
+  /**
+   * OUT-param: set to true when the pin was updated via the FAST-PATH
+   * direct editMessageText on the known pin message — Telegram's own
+   * atomic confirmation that the tip now holds EXACTLY this index. The
+   * V8 sync uses it to skip the redundant verify tip-fetch (2 RTTs of
+   * re-downloading what was just successfully written). Discovery-mode
+   * and ref-mode pins do NOT set it (the caller keeps its verify pass).
+   */
+  confirmedFastEdit?: boolean
 }
 
 export async function pinAccountIndex(
@@ -1630,12 +1639,15 @@ export async function pinAccountIndex(
         })
         if (editData?.ok) {
           invalidatePinCache(apiBase, chatId)
+          if (opts) opts.confirmedFastEdit = true
           return opts.assumePinnedMessageId
         }
         // "Message is not modified" = the pin already holds this content
-        // (converged retry / duplicate sync) — that IS success.
+        // (converged retry / duplicate sync) — that IS success. The pin
+        // text equals ours byte-for-byte — treat as atomic confirmation.
         if (editData && /message is not modified/i.test(editData.description ?? '')) {
           invalidatePinCache(apiBase, chatId)
+          if (opts) opts.confirmedFastEdit = true
           return opts.assumePinnedMessageId
         }
         // Pin moved/deleted — fall through to discovery below.

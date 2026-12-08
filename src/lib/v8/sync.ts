@@ -146,6 +146,18 @@ function docCacheSet(fileId: string, text: string): void {
   docCache.set(fileId, { text, at: Date.now() })
 }
 
+/**
+ * Shard-upload concurrency (PRD §3C: bounded concurrency, respect rate
+ * limits). Telegram's Bot API comfortably serves parallel sendDocument to
+ * the same chat well past 4 in flight; the hard-coded 4 made a 64-shard
+ * flush take 16 sequential 250ms waves ≈ 4s of pure wave time — the
+ * single biggest term in the 1M-key bulk load. 12 keeps each wave ≤ ~6
+ * concurrent uploads (safe under Telegram's per-chat send limits), and the
+ * env override lets operators tune per deployment (local Bot API servers
+ * can take much more).
+ */
+const SHARD_UPLOAD_CONCURRENCY = Math.max(1, Math.min(32, Number(process.env.V8_UPLOAD_CONCURRENCY ?? 12)))
+
 /** Bounded parallel map runner. */
 async function mapBounded<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
@@ -306,7 +318,7 @@ export async function syncV8Account(userId: string, opts: V8SyncOpts = {}): Prom
       const localByIndex = new Map<number, V8ShardRef>()
       for (const s of local.shards ?? []) localByIndex.set(s.i, s)
       const needUpload = built.docs.filter((d) => !(d.unchanged && localByIndex.has(d.i)))
-      const uploadedRefs = await mapBounded(needUpload, 4, async (d) =>
+      const uploadedRefs = await mapBounded(needUpload, SHARD_UPLOAD_CONCURRENCY, async (d) =>
         io.uploadDoc(d.json, collectionFileName(userId, name, d.i, built.newN), collectionCaption(userId, name, d.i, built.newN)),
       )
       if (uploadedRefs.some((r) => r === null)) {
@@ -390,15 +402,30 @@ export async function syncV8Account(userId: string, opts: V8SyncOpts = {}): Prom
       accounts: { ...idx.accounts, [userId]: newEntry },
       exportedAt: new Date().toISOString(),
     }
-    const pinned = await pinAccountIndex(idx2, undefined, undefined, undefined, {
+    const pinOpts: import('@/lib/telegram').PinAccountIndexOpts = {
       assumePinnedMessageId: lastSeenPinMessageId() ?? undefined,
-    })
+    }
+    const pinned = await pinAccountIndex(idx2, undefined, undefined, undefined, pinOpts)
     if (!pinned) continue
 
-    // ── Verify: the tip must now carry OUR refs (rival detection).
-    const tip = await fetchAccountIndex(undefined, undefined, undefined, { fresh: true })
-    const tipEntry = tip?.accounts?.[userId]
-    if (!tip || !tipEntry || !isV8Entry(tipEntry)) continue
+    // ── Verify: the tip must carry OUR refs (rival detection).
+    // PERF (PRD §6 "no duplicate work"): the verify tip-fetch (getChat +
+    // pin-text download = 2 more sequential RTTs) is SKIPPED when the pin
+    // edit itself CONFIRMED our write: a successful editMessageText on the
+    // pinned index is Telegram's own atomic confirmation that the tip holds
+    // exactly idx2 — re-fetching what we just successfully wrote is pure
+    // duplicated work (this takes a durable SET from ~5 RTTs to ~3).
+    // The rival-detection verify still runs on every path where the pin did
+    // NOT atomically confirm (discovery mode, ref-mode pointer swaps).
+    let tipEntry: AccountEntryV8 | null = null
+    if (pinOpts.confirmedFastEdit) {
+      tipEntry = newEntry
+    } else {
+      const tip = await fetchAccountIndex(undefined, undefined, undefined, { fresh: true })
+      const t = tip?.accounts?.[userId]
+      if (!tip || !t || !isV8Entry(t)) continue
+      tipEntry = t
+    }
     const ok = confirmed.every((c) => tipEntry.collections?.[c.name]?.rev === c.ref.rev)
       && (!coreSent || tipEntry.core?.fileId === coreSent.fileId)
     if (!ok) continue // rival pinned between our steps — loop merges and re-pins
@@ -467,7 +494,7 @@ async function migrateToV8(
   for (const name of eng.pendingCollections()) {
     const built = await eng.buildShardDocs(name)
     if (!built) return null
-    const refs = await mapBounded(built.docs, 4, async (d) =>
+    const refs = await mapBounded(built.docs, SHARD_UPLOAD_CONCURRENCY, async (d) =>
       io.uploadDoc(d.json, collectionFileName(userId, name, d.i, built.newN), collectionCaption(userId, name, d.i, built.newN)),
     )
     if (refs.some((r) => r === null)) return null

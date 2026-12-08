@@ -17,20 +17,39 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   if (deny) return uerr('COLLECTION_FORBIDDEN', deny, 403)
   const { listCollections } = await import('@/lib/data-store')
   const info = listCollections(cred.cred.user.dbUserId).find((c) => c.name === name)
-  const { listKeys } = await import('@/lib/kv')
+  const { listKeysRaw } = await import('@/lib/kv')
   const p = req.nextUrl.searchParams
-  let items = await listKeys(cred.cred.user, name)
+  // PERF: raw listing — parse ONLY the returned page (the old path parsed
+  // every value in the collection to serve one 100-row page).
+  let items = await listKeysRaw(cred.cred.user, name)
   const prefix = p.get('prefix') ?? ''
   if (prefix) items = items.filter((i) => i.key.startsWith(prefix))
   const limit = Math.min(Math.max(Number(p.get('limit') ?? 100), 1), 500)
   const offset = Math.max(Number(p.get('offset') ?? 0), 0)
   const total = items.length
+  const page = items.slice(offset, offset + limit).map((r) => {
+    let parsed: unknown = r.value
+    if (r.valueRef?.fileId) parsed = `[large value — ${r.valueRef.bytes} bytes, fetch via GET]`
+    else {
+      try { parsed = JSON.parse(r.value) } catch { /* keep raw */ }
+    }
+    return {
+      key: r.key,
+      value: parsed,
+      valueType: r.valueType,
+      collection: r.collection,
+      updatedAt: r.updatedAt,
+      createdAt: r.createdAt,
+      expiresAt: r.expiresAt ?? null,
+      tags: r.tags ?? null,
+    }
+  })
   return uok({
     name,
     exists: Boolean(info) || items.length > 0,
     records: info?.records ?? total,
     createdAt: info?.createdAt ?? null,
-    items: items.slice(offset, offset + limit),
+    items: page,
     count: total,
     limit,
     offset,

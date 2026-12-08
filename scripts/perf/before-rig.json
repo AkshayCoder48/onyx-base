@@ -1,0 +1,141 @@
+{
+  "label": "BEFORE",
+  "app": "http://127.0.0.1:3100",
+  "mock": "http://127.0.0.1:4010",
+  "rtt": "simulated 250ms",
+  "timestamp": "2026-12-08T12:42:23.374Z",
+  "registerMs": 1773,
+  "firstSet": {
+    "ms": 2625,
+    "status": 200,
+    "durable": false
+  },
+  "firstSetTgCalls": {
+    "getChat": 2,
+    "sendDocument": 2,
+    "sendMessage": 1,
+    "editMessageText": 2
+  },
+  "seedViaMset": true,
+  "getHit": {
+    "n": 100,
+    "avg": 19,
+    "p50": 12,
+    "p95": 55,
+    "p99": 126,
+    "max": 126,
+    "errors": 0,
+    "tg": {
+      "getChat": 2,
+      "deleteMessage": 1
+    }
+  },
+  "getMiss": {
+    "n": 20,
+    "avg": 280,
+    "p50": 270,
+    "p95": 515,
+    "p99": 515,
+    "max": 515,
+    "tg": {
+      "getChat": 31
+    }
+  },
+  "set": {
+    "n": 30,
+    "avg": 2001,
+    "p50": 2024,
+    "p95": 2052,
+    "p99": 2277,
+    "max": 2277,
+    "durable": 30,
+    "durableRate": 1,
+    "errors": 0,
+    "tg": {
+      "getChat": 61,
+      "sendDocument": 31,
+      "editMessageText": 30,
+      "deleteMessage": 30
+    }
+  },
+  "mget": {
+    "n": 10,
+    "avg": 8,
+    "p50": 8,
+    "p95": 13,
+    "p99": 13,
+    "max": 13,
+    "found": 200,
+    "tg": {}
+  },
+  "mset": {
+    "n": 10,
+    "avg": 2023,
+    "p50": 2022,
+    "p95": 2031,
+    "p99": 2031,
+    "max": 2031,
+    "durable": 10,
+    "entriesPerBatch": 20,
+    "tg": {
+      "getChat": 20,
+      "sendDocument": 10,
+      "editMessageText": 10,
+      "deleteMessage": 10
+    }
+  },
+  "concurrentGet": {
+    "n": 100,
+    "avg": 223,
+    "p50": 203,
+    "p95": 408,
+    "p99": 469,
+    "max": 469,
+    "workers": 20,
+    "each": 5,
+    "errors": 0,
+    "tg": {
+      "getChat": 1,
+      "deleteMessage": 1
+    }
+  },
+  "concurrentSet": {
+    "n": 100,
+    "avg": 1414,
+    "p50": 1415,
+    "p95": 1430,
+    "p99": 1430,
+    "max": 1430,
+    "durable": 100,
+    "durableRate": 1,
+    "tg": {
+      "getChat": 16,
+      "sendDocument": 5,
+      "editMessageText": 5,
+      "deleteMessage": 5
+    }
+  },
+  "readAfterWrite": {
+    "n": 15,
+    "avg": 18,
+    "p50": 18,
+    "p95": 21,
+    "p99": 21,
+    "max": 21,
+    "seen": 15,
+    "rate": 1
+  },
+  "delete": {
+    "n": 10,
+    "avg": 2033,
+    "p50": 2033,
+    "p95": 2036,
+    "p99": 2036,
+    "max": 2036
+  },
+  "finalVerify": {
+    "status": 200,
+    "found": 40,
+    "expected": 40
+  }
+}

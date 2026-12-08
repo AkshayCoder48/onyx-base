@@ -382,38 +382,50 @@ export async function mgetKeys(
   keys: string[],
   collection = 'default',
 ): Promise<MgetResultItem[]> {
-  const results: MgetResultItem[] = []
+  // PERF (PRD §6): lookups run in bounded parallel (6) instead of strictly
+  // sequential awaits — a cold mget that lazy-loads multiple distinct shards
+  // downloads them together instead of one-per-RTT. `findRecordAsync` is a
+  // per-key engine get (no shared mutable state), so parallelism is safe;
+  // ordering of the RESULT is preserved by writing into a fixed index.
+  const results: MgetResultItem[] = new Array(keys.length)
   const missingIdx: number[] = []
-  for (let i = 0; i < keys.length; i++) {
-    const rec = await findRecordAsync(user.dbUserId, collection, keys[i])
-    if (!rec) {
-      missingIdx.push(i)
-      results.push({ key: keys[i], collection, found: false })
-      continue
-    }
-    if (rec.valueRef?.fileId) {
-      const view = await getKey(user, keys[i], collection)
-      if (view) {
-        results.push({
-          key: keys[i],
-          collection,
-          found: true,
-          value: view.value,
-          type: view.valueType,
-          updatedAt: view.updatedAt,
-        })
-      } else {
+  const CONC = 6
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < keys.length) {
+      const i = cursor++
+      const rec = await findRecordAsync(user.dbUserId, collection, keys[i])
+      if (!rec) {
         missingIdx.push(i)
-        results.push({ key: keys[i], collection, found: false })
+        results[i] = { key: keys[i], collection, found: false }
+        continue
       }
-      continue
+      if (rec.valueRef?.fileId) {
+        const view = await getKey(user, keys[i], collection)
+        if (view) {
+          results[i] = {
+            key: keys[i],
+            collection,
+            found: true,
+            value: view.value,
+            type: view.valueType,
+            updatedAt: view.updatedAt,
+          }
+        } else {
+          missingIdx.push(i)
+          results[i] = { key: keys[i], collection, found: false }
+        }
+        continue
+      }
+      results[i] = mgetItemView(keys[i], collection, rec)
     }
-    results.push(mgetItemView(keys[i], collection, rec))
   }
+  await Promise.all(Array.from({ length: Math.min(CONC, keys.length) }, () => worker()))
   if (missingIdx.length > 0) {
     // Collective miss recovery: ONE fresh rehydrate for the whole batch, then
     // a retry pass over just the missing keys (750ms-guarded — same net as
-    // the single-key miss path).
+    // the single-key miss path). Sequential here on purpose: the rehydrate
+    // already loaded everything the engine could need.
     const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
     if (rehydrated) {
       for (const i of missingIdx) {
@@ -582,18 +594,28 @@ export async function importRecords(
       // Offload only records that CAN be large — the size check here avoids
       // an O(n) findRecord scan per small record (5000 small records × a
       // 100k store used to burn seconds of pure scanning per batch).
-      for (const item of bulk) {
-        if (refKeys.has(`${item.collection}|${item.key}`)) continue
-        if ((item.value?.length ?? 0) <= LARGE_VALUE_THRESHOLD_BYTES) continue
-        await offloadLargeRecordValue(
-          user.dbUserId,
-          item.collection,
-          item.key,
-          chatId,
-          botToken,
-          botApiBaseUrl,
-        )
+      // PERF: large-value offloads upload Telegram documents — they run in
+      // bounded parallel (4) instead of sequential awaits (100 large values
+      // in one import used to serialize 100 upload RTTs).
+      const largeItems = bulk.filter((item) => {
+        if (refKeys.has(`${item.collection}|${item.key}`)) return false
+        return (item.value?.length ?? 0) > LARGE_VALUE_THRESHOLD_BYTES
+      })
+      let offloadCursor = 0
+      const offloadWorker = async (): Promise<void> => {
+        while (offloadCursor < largeItems.length) {
+          const item = largeItems[offloadCursor++]
+          await offloadLargeRecordValue(
+            user.dbUserId,
+            item.collection,
+            item.key,
+            chatId,
+            botToken,
+            botApiBaseUrl,
+          ).catch(() => undefined)
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(4, largeItems.length) }, () => offloadWorker()))
       return await flushAccountSync(user.userId)
     })()
     durable = await Promise.race([gate, timeout]).finally(() => {
@@ -689,6 +711,68 @@ export async function listKeys(
 ): Promise<RecordView[]> {
   const records = await listRecordsAsync(user.dbUserId, collection)
   return records.filter((r) => !expired(r)).map(toView)
+}
+
+/**
+ * PERF (PRD §6/§8 — the listing N+1): paginated listing endpoints used
+ * listKeys + JSON.parse on EVERY record's value, then returned one 100-row
+ * page — O(collection) parses for O(page) output. This variant returns
+ * values as the RAW serialized strings; the caller parses only the slice
+ * it actually returns. Same ordering, same TTL filtering, same fields —
+ * only `value` stays a string until the caller wants it parsed.
+ */
+export interface RawRecordView {
+  key: string
+  value: string
+  valueType: string
+  collection: string
+  updatedAt: string
+  createdAt: string
+  expiresAt?: string | null
+  tags?: string[] | null
+  valueRef?: { fileId: string; messageId: number; bytes: number } | null
+}
+
+export async function listKeysRaw(
+  user: AuthenticatedUser,
+  collection?: string,
+): Promise<RawRecordView[]> {
+  const records = await listRecordsAsync(user.dbUserId, collection)
+  return records.filter((r) => !expired(r)).map((r) => ({
+    key: r.key,
+    value: r.value,
+    valueType: r.valueType,
+    collection: r.collection,
+    updatedAt: r.updatedAt,
+    createdAt: r.createdAt,
+    expiresAt: r.expiresAt ?? null,
+    tags: r.tags ?? null,
+    valueRef: r.valueRef ?? null,
+  }))
+}
+
+/**
+ * The raw-value listing WITH the same read-your-writes recovery as
+ * listKeysWithRehydrate: non-empty lists converge with the durable tip
+ * (micro-cached getChat, near-free steady state); EMPTY lists block on a
+ * fresh rehydrate before answering (a cold instance must not show 0 rows
+ * that exist durably). The dashboard records route uses this so the
+ * pagination win does not cost the correctness net.
+ */
+export async function listKeysRawWithRehydrate(
+  user: AuthenticatedUser,
+  collection?: string,
+  opts?: { forceFresh?: boolean },
+): Promise<RawRecordView[]> {
+  let rows = await listKeysRaw(user, collection)
+  if (rows.length > 0) {
+    await convergeAccountView(user, opts)
+    rows = await listKeysRaw(user, collection)
+    return rows
+  }
+  const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true, force: opts?.forceFresh })
+  if (!rehydrated) return rows
+  return await listKeysRaw(user, collection)
 }
 
 /**

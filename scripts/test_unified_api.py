@@ -313,6 +313,8 @@ def main():
     else:
         check("POST /api/files upload", fst == 201 and fb["data"]["file"]["fileName"].startswith("test-"), f"{fst} {str(fb)[:150]}")
     fid = fb["data"]["file"]["id"] if fst == 201 else None
+    if fst == 201:
+        print(f"    (upload durable flag: {fb['data'].get('durable')})")
     if fid:
         s, b = req("GET", "/files", headers=H)
         check("files list contains upload", any(f["id"] == fid for f in b["data"]["files"]))

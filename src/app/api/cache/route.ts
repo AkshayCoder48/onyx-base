@@ -23,8 +23,9 @@ const cacheKey = (name: string, ckey: string) => `cache:${name}:${ckey}`
 export async function GET(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
-  const { listKeys } = await import('@/lib/kv')
-  const items = await listKeys(cred.cred.user, 'default')
+  const { listKeysRaw } = await import('@/lib/kv')
+  // PERF: raw listing — zero JSON parsing (only key shapes are inspected).
+  const items = await listKeysRaw(cred.cred.user, 'default')
   const caches = new Map<string, number>()
   for (const i of items) {
     if (!i.key.startsWith('cache:')) continue

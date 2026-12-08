@@ -93,17 +93,41 @@ export async function GET(req: NextRequest) {
   const { collection, err } = targetCollection(cred.cred, p.get('collection') ?? p.get('space'))
   if (err) return err
 
-  const { listKeys } = await import('@/lib/kv')
-  let items = await listKeys(cred.cred.user, collection)
+  const { listKeysRaw } = await import('@/lib/kv')
+  // PERF: raw listing — filter/paginate on strings, JSON.parse ONLY the
+  // returned page (the old path parsed every value in the collection to
+  // return one 100-row page).
+  let items = await listKeysRaw(cred.cred.user, collection)
   const prefix = p.get('prefix') ?? ''
   if (prefix) items = items.filter((i) => i.key.startsWith(prefix))
 
   const limit = Math.min(Math.max(Number(p.get('limit') ?? 100), 1), 500)
   const offset = Math.max(Number(p.get('offset') ?? 0), 0)
   const total = items.length
-  items = items.slice(offset, offset + limit)
+  const page = items.slice(offset, offset + limit)
+  const itemsView = page.map((r) => {
+    let parsed: unknown = r.value
+    if (r.valueRef?.fileId) parsed = `[large value — ${r.valueRef.bytes} bytes, fetch via GET]`
+    else {
+      try {
+        parsed = JSON.parse(r.value)
+      } catch {
+        /* keep raw */
+      }
+    }
+    return {
+      key: r.key,
+      value: parsed,
+      valueType: r.valueType,
+      collection: r.collection,
+      updatedAt: r.updatedAt,
+      createdAt: r.createdAt,
+      expiresAt: r.expiresAt ?? null,
+      tags: r.tags ?? null,
+    }
+  })
 
-  return uok({ items, count: total, limit, offset, collection })
+  return uok({ items: itemsView, count: total, limit, offset, collection })
 }
 
 /** DELETE /api/keys?collection=&key= — delete via query (alternative to /api/keys/{key}). */

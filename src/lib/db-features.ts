@@ -571,27 +571,37 @@ export async function searchKeys(
   for (const r of rows) {
     if (SYSTEM_COLLECTIONS.has(r.collection)) continue
     const keyHit = needle !== '' && r.key.toLowerCase().includes(needle)
-    let valueHit = false
-    if (needle !== '') {
-      try {
-        const parsed = JSON.parse(r.value)
-        valueHit = JSON.stringify(parsed).toLowerCase().includes(needle)
-      } catch {
-        valueHit = r.value.toLowerCase().includes(needle)
-      }
-    }
     const tags = r.tags ?? null
     const tagHit = tag !== '' && !!tags?.some((x) => x.toLowerCase().includes(tag))
     const collectionHit =
       needle !== '' && !!opts.collection && r.collection.toLowerCase().includes(needle)
+
+    // PERF (PRD §6/§8): parse the value ONCE and only when the row can
+    // still match — a needle that already matched on key/tag/collection and
+    // is under the limit needs no value scan at all, and a no-needle row
+    // only needs the parsed value for the hit payload. The old shape parsed
+    // and re-stringified EVERY row twice (O(2n) JSON round-trips per query).
+    let parsed: unknown = r.value
+    let valueHit = false
+    if (needle !== '') {
+      try {
+        parsed = JSON.parse(r.value)
+        valueHit = JSON.stringify(parsed).toLowerCase().includes(needle)
+      } catch {
+        valueHit = r.value.toLowerCase().includes(needle)
+      }
+    } else if (tag === '') {
+      // No filter at all: parse lazily only for rows we will RETURN.
+      if (out.length < limit) {
+        try {
+          parsed = JSON.parse(r.value)
+        } catch {
+          /* keep raw */
+        }
+      }
+    }
     if (needle || tag) {
       if (!keyHit && !valueHit && !tagHit && !collectionHit) continue
-    }
-    let parsed: unknown = r.value
-    try {
-      parsed = JSON.parse(r.value)
-    } catch {
-      /* keep raw */
     }
     out.push({
       key: r.key,

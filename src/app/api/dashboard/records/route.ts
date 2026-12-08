@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { v7Ok } from '@/lib/v7'
 import { lastThrottleInfo } from '@/lib/telegram'
-import { listKeysWithRehydrate, setKey, deleteKey } from '@/lib/kv'
+import { setKey, deleteKey } from '@/lib/kv'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -14,12 +14,17 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /**
- * GET /api/dashboard/records?collection=&q=&fresh=1
- * Returns all records for the authenticated developer, optionally filtered.
+ * GET /api/dashboard/records?collection=&q=&limit=&offset=&fresh=1
+ * Returns records for the authenticated developer, optionally filtered.
  * Uses the rehydrating list so a cold/sprayed instance still shows the
  * durable truth instead of its own empty memory. `fresh=1` (the client's
  * immediate post-mutation refetch) forces a real tip check — read-your-
  * writes across serverless instances.
+ *
+ * PERF (PRD §7/§8): server-side pagination by default (limit 100, max 500).
+ * The old shape shipped EVERY record on every tab load — at 100k+ keys the
+ * dashboard transferred megabytes, parsed them client-side, then rendered
+ * one 50-row page. `?limit=0` opts out (legacy full fetch, e.g. export).
  */
 export async function GET(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
@@ -29,11 +34,42 @@ export async function GET(req: NextRequest) {
   const collection = req.nextUrl.searchParams.get('collection') || undefined
   const q = req.nextUrl.searchParams.get('q')?.toLowerCase() || ''
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
-  let records = await listKeysWithRehydrate(user, collection, { forceFresh })
+  const limitParam = Number(req.nextUrl.searchParams.get('limit') ?? 100)
+  const limit = req.nextUrl.searchParams.has('limit') && limitParam === 0 ? 0 : Math.min(Math.max(limitParam, 1), 500)
+  const offset = Math.max(Number(req.nextUrl.searchParams.get('offset') ?? 0), 0)
+
+  // Raw values (strings) WITH the read-your-writes net: filter + paginate on
+  // cheap fields, parse only the returned page (the old path JSON.parsed
+  // every value in the collection on every tab load).
+  const { listKeysRawWithRehydrate } = await import('@/lib/kv')
+  let rows = await listKeysRawWithRehydrate(user, collection, { forceFresh })
   if (q) {
-    records = records.filter((r) => r.key.toLowerCase().includes(q) || JSON.stringify(r.value).toLowerCase().includes(q))
+    rows = rows.filter((r) => r.key.toLowerCase().includes(q) || r.value.toLowerCase().includes(q))
   }
-  return v7Ok({ records, count: records.length }, req.headers.get('if-none-match'))
+  const total = rows.length
+  const page = limit === 0 ? rows : rows.slice(offset, offset + limit)
+  const records = page.map((r) => {
+    let parsed: unknown = r.value
+    if (r.valueRef?.fileId) parsed = `[large value — ${r.valueRef.bytes} bytes, fetch via GET]`
+    else {
+      try {
+        parsed = JSON.parse(r.value)
+      } catch {
+        /* keep raw */
+      }
+    }
+    return {
+      key: r.key,
+      value: parsed,
+      valueType: r.valueType,
+      collection: r.collection,
+      updatedAt: r.updatedAt,
+      createdAt: r.createdAt,
+      expiresAt: r.expiresAt ?? null,
+      tags: r.tags ?? null,
+    }
+  })
+  return v7Ok({ records, count: total, ...(limit !== 0 ? { limit, offset, hasMore: offset + records.length < total } : {}) }, req.headers.get('if-none-match'))
 }
 
 /**
