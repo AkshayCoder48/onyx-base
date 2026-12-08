@@ -70,7 +70,7 @@ def main():
     print("── Credential bootstrap ──")
     name = f"sdk-test-{suffix}"
     key = None
-    admin_key = os.environ.get("ONYX_TEST_ADMIN_KEY", "onyxbase_testadmin_7f3a9c2e1b")
+    admin_key = os.environ.get("ONYX_TEST_ADMIN_KEY", "")
     s, b = req("GET", "/keys", headers={"Authorization": f"Bearer {admin_key}"})
     if s == 200:
         key = admin_key
