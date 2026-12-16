@@ -11,7 +11,7 @@
  * each feature owns plus the small record encode/decode helpers they share.
  */
 
-import { upsertRecord, deleteRecord, listRecordsAsync, findRecordAsync, SYSTEM_COLLECTION_NAMES } from '@/lib/data-store'
+import { upsertRecord, upsertRecordsBulk, deleteRecord, listRecordsAsync, findRecordAsync, awaitDurabilityGate, SYSTEM_COLLECTION_NAMES } from '@/lib/data-store'
 import type { AuthenticatedUser } from '@/lib/auth'
 
 // ─── System collections owned by Fusion features ─────────────────────────────
@@ -90,6 +90,34 @@ export function putRecord(
     value: encode(value),
     valueType: 'object',
   })
+}
+
+/** Bulk-persist Fusion records in a single engine pass (used for Recall chunks). */
+export function putRecordsBulk(
+  user: AuthenticatedUser,
+  collection: string,
+  items: Array<{ key: string; value: unknown }>,
+): number {
+  if (items.length === 0) return 0
+  return upsertRecordsBulk(
+    user.dbUserId,
+    user.userId,
+    items.map((item) => ({
+      collection,
+      key: item.key,
+      value: encode(item.value),
+      valueType: 'object',
+    })),
+  )
+}
+
+/** Flush pending Fusion writes to Telegram so reads after cold start stay consistent. */
+export async function flushFusion(
+  user: AuthenticatedUser,
+  what = 'fusion',
+  opts?: { strict?: boolean; budgetMs?: number },
+): Promise<boolean> {
+  return awaitDurabilityGate(user.userId, what, opts).catch(() => false)
 }
 
 /** Read one Fusion record (decoded), or null. */

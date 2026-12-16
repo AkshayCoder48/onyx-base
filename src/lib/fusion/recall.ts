@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto'
 import type { AuthenticatedUser } from '@/lib/auth'
-import { FUSION_COLLECTIONS, getRecord, putRecord, listRecords, removeRecord, isPast, rid } from './records'
+import { FUSION_COLLECTIONS, getRecord, putRecord, putRecordsBulk, flushFusion, listRecords, removeRecord, isPast, rid } from './records'
 import { extractDocumentText, chunkText } from './extract'
 
 // ─── Spaces ───────────────────────────────────────────────────────────────────
@@ -65,6 +65,7 @@ export async function createSpace(
     chunkCount: 0,
   }
   putRecord(user, FUSION_COLLECTIONS.recallSpaces, space.id, space)
+  await flushFusion(user, 'recall.space.create', { strict: true })
   return space
 }
 
@@ -93,6 +94,7 @@ export async function updateSpace(
   if (patch.name !== undefined) space.name = patch.name.trim()
   space.updatedAt = new Date().toISOString()
   putRecord(user, FUSION_COLLECTIONS.recallSpaces, id, space)
+  await flushFusion(user, 'recall.space.update', { strict: true })
   return space
 }
 
@@ -114,6 +116,7 @@ export async function deleteSpace(user: AuthenticatedUser, id: string): Promise<
     c++
   }
   removeRecord(user, FUSION_COLLECTIONS.recallSpaces, id)
+  await flushFusion(user, 'recall.space.delete', { strict: true })
   return { ok: true, docs: d, chunks: c }
 }
 
@@ -190,12 +193,16 @@ export async function ingestDocument(
       doc.status = 'unsupported'
       doc.error = r.error
       putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
+      await refreshSpaceCounters(user, space)
+      await flushFusion(user, 'recall.doc.unsupported', { strict: true })
       return doc
     }
     if (r.note && !r.text) {
       doc.status = 'failed'
       doc.error = r.note
       putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
+      await refreshSpaceCounters(user, space)
+      await flushFusion(user, 'recall.doc.failed', { strict: true })
       return doc
     }
     text = r.text
@@ -265,6 +272,7 @@ export async function indexDocument(user: AuthenticatedUser, space: KnowledgeSpa
   }
   const chunks = chunkText(text, { chunkSize: space.chunkSize, overlap: space.chunkOverlap })
   const useEmbedding = space.searchMode === 'hybrid'
+  const chunkItems: Array<{ key: string; value: KnowledgeChunk }> = []
   for (const ch of chunks) {
     const chunk: KnowledgeChunk = {
       id: rid('chnk'),
@@ -279,8 +287,9 @@ export async function indexDocument(user: AuthenticatedUser, space: KnowledgeSpa
       embedding: useEmbedding ? localEmbedding(ch.content) : null,
       createdAt: new Date().toISOString(),
     }
-    putRecord(user, FUSION_COLLECTIONS.recallChunks, chunk.id, chunk)
+    chunkItems.push({ key: chunk.id, value: chunk })
   }
+  putRecordsBulk(user, FUSION_COLLECTIONS.recallChunks, chunkItems)
   doc.chunkCount = chunks.length
   doc.status = chunks.length > 0 ? 'indexed' : 'failed'
   doc.indexedAt = new Date().toISOString()
@@ -289,6 +298,7 @@ export async function indexDocument(user: AuthenticatedUser, space: KnowledgeSpa
   putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
   // Refresh the space counters.
   await refreshSpaceCounters(user, space)
+  await flushFusion(user, 'recall.doc.index', { strict: true })
   return doc
 }
 
@@ -344,6 +354,7 @@ export async function deleteDocument(user: AuthenticatedUser, docId: string): Pr
   removeRecord(user, FUSION_COLLECTIONS.recallDocs, docId)
   const space = await getSpace(user, doc.spaceId)
   if (space) await refreshSpaceCounters(user, space)
+  await flushFusion(user, 'recall.doc.delete', { strict: true })
   return true
 }
 
@@ -352,6 +363,7 @@ export async function renameDocument(user: AuthenticatedUser, docId: string, nam
   if (!doc) return false
   doc.filename = name.slice(0, 200)
   putRecord(user, FUSION_COLLECTIONS.recallDocs, docId, doc)
+  await flushFusion(user, 'recall.doc.rename', { strict: true })
   return true
 }
 
@@ -392,23 +404,38 @@ export async function searchKnowledge(
   const scored: Array<{ chunk: KnowledgeChunk; score: number }> = []
   // Corpus stats for IDF.
   const df = new Map<string, number>()
-  const parsedChunks: Array<{ chunk: KnowledgeChunk; tokens: string[] }> = []
+  const parsedChunks: Array<{ chunk: KnowledgeChunk; tokens: string[]; filenameTokens: string[] }> = []
+  const distinctDocIds = new Set<string>()
   for (const row of chunkRows) {
+    distinctDocIds.add(row.value.docId)
     const tokens = tokenize(row.value.content)
-    parsedChunks.push({ chunk: row.value, tokens })
-    for (const t of new Set(tokens)) df.set(t, (df.get(t) ?? 0) + 1)
+    const filenameTokens = tokenize(row.value.filename.replace(/\.[^.]+$/, ' '))
+    parsedChunks.push({ chunk: row.value, tokens, filenameTokens })
+    for (const t of new Set([...tokens, ...filenameTokens])) df.set(t, (df.get(t) ?? 0) + 1)
   }
   const N = Math.max(1, parsedChunks.length)
-  for (const { chunk, tokens } of parsedChunks) {
+  for (const { chunk, tokens, filenameTokens } of parsedChunks) {
     let kw = 0
     let hits = 0
     for (const qt of qSet) {
       if (!qt) continue
-      const tf = tokens.filter((t) => t === qt).length
-      if (tf === 0) continue
-      hits++
-      const idf = Math.log(1 + (N - (df.get(qt) ?? 0) + 0.5) / ((df.get(qt) ?? 0) + 0.5))
-      kw += (tf * 2.2) / (tf + 1.2) * idf
+      const exactTf = tokens.filter((t) => t === qt).length
+      const fnameExactTf = filenameTokens.filter((t) => t === qt).length
+      if (exactTf > 0 || fnameExactTf > 0) {
+        hits++
+        const tf = exactTf + fnameExactTf * 1.5
+        const idf = Math.log(1 + (N - (df.get(qt) ?? 0) + 0.5) / ((df.get(qt) ?? 0) + 0.5))
+        kw += (tf * 2.2) / (tf + 1.2) * idf
+        continue
+      }
+      if (qt.length >= 3) {
+        const prefixTf = [...tokens, ...filenameTokens].filter((t) => t.startsWith(qt) || (t.length >= 3 && qt.startsWith(t))).length
+        if (prefixTf > 0) {
+          hits++
+          const idf = Math.log(1 + (N + 0.5) / 1.5)
+          kw += ((prefixTf * 1.4) / (prefixTf + 1.2)) * idf * 0.65
+        }
+      }
     }
     if (hits === 0) continue // keyword gates candidacy (never pure-semantic)
     let score = kw
@@ -432,7 +459,7 @@ export async function searchKnowledge(
     mode,
     query: opts.query,
     results,
-    indexSize: { chunks: N, documents: 0 },
+    indexSize: { chunks: parsedChunks.length, documents: distinctDocIds.size },
   }
 }
 
