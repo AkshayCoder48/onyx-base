@@ -5,20 +5,11 @@ import {
   getCachedTelegramDirectUrl,
   invalidateCachedFileUrl,
 } from '@/lib/telegram'
-import { DOWNLOAD_LINK_TTL_MS } from '@/lib/download-token'
+import { DOWNLOAD_LINK_TTL_MS, mintFreshDownloadToken } from '@/lib/download-token'
 import { logAction } from '@/lib/kv'
 
 export const runtime = 'nodejs'
 
-/**
- * POST /v1/files/[id]/link — REST equivalent of /api/files/[id]/link.
- *
- * Returns the raw Telegram cloud download URL (api.telegram.org/file/bot…/…),
- * revoked by Telegram after ~1 hour. Cached server-side for ~55 min so
- * repeated calls don't spam Telegram. Pass ?force=1 to bypass the cache.
- *
- * Auth: `Authorization: Bearer kv_live_…` (owner only).
- */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
@@ -28,14 +19,48 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!z.ok) return authorizeFailResponse(z)
 
   const { id } = await params
-  // Converged lookup: recently-uploaded files resolve from every instance.
   const file = await findFileByIdWithRehydrate(user.dbUserId, user.userId, id)
   if (!file) return fail('File not found.', 404)
 
+  const origin = getPublicOrigin(req)
+  const proxyUrl = `${origin}/f/${file.fileId}`
+  let minted: { token: string; expiresAt: number } | null = null
+  try {
+    minted = mintFreshDownloadToken(file.fileId)
+  } catch {
+    minted = null
+  }
+  const signedProxyUrl = minted
+    ? `${proxyUrl}${proxyUrl.includes('?') ? '&' : '?'}t=${encodeURIComponent(minted.token)}&e=${minted.expiresAt}`
+    : proxyUrl
+
+  if (Array.isArray(file.parts) && file.parts.length > 0) {
+    const expiresAt = minted?.expiresAt ?? Date.now() + DOWNLOAD_LINK_TTL_MS
+    await logAction(user, 'file.link', undefined, `${file.fileName} (chunked=${file.parts.length})`, 'api')
+    return ok({
+      url: file.isPublic ? proxyUrl : signedProxyUrl,
+      proxyUrl,
+      signedProxyUrl,
+      signedExpiresAt: minted?.expiresAt ?? null,
+      expiresAt,
+      expiresInSec: Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)),
+      revocable: false,
+      isChunked: true,
+      parts: file.parts.length,
+      linkRevokedAt: file.linkRevokedAt ?? null,
+      file: {
+        id: file.id,
+        fileId: file.fileId,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        size: file.size,
+        isPublic: file.isPublic,
+        storageMode: file.storageMode ?? 'server',
+      },
+    })
+  }
+
   const force = req.nextUrl.searchParams.get('force') === '1'
-  // The botApiBaseUrl MUST travel with the bot token everywhere: the URL
-  // cache key is a (token, backend) fingerprint, and getFile must be issued
-  // against the backend that actually holds the file.
   const botToken = resolveFileBotToken(file)
   const botApiBaseUrl = resolveFileBotApiBaseUrl(file)
   if (force) {
@@ -45,7 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const resolved = await getCachedTelegramDirectUrl(file.telegramFileId, botToken, botApiBaseUrl)
   if (!resolved) {
     return fail(
-      'Could not resolve a download URL from Telegram. The file may exceed the cloud Bot API 20 MB download limit (a local Bot API server is required for larger files).',
+      'Could not resolve a download URL from Telegram.',
       502,
     )
   }
@@ -58,7 +83,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   return ok({
     url: resolved.url,
-    proxyUrl: `${getPublicOrigin(req)}/f/${file.fileId}`,
+    proxyUrl,
+    signedProxyUrl,
+    signedExpiresAt: minted?.expiresAt ?? null,
     expiresAt,
     expiresInSec: Math.floor((expiresAt - Date.now()) / 1000),
     revocable: true,

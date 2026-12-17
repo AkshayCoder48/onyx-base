@@ -22,8 +22,8 @@ import { emitEvent } from './events'
 
 const STAGING_ROOT = process.env.V5_BLOB_STAGING_DIR || path.join(process.cwd(), '.data', 'v5-blobs')
 export const V5_CHUNK_SIZE = 4 * 1024 * 1024
-export const V5_MAX_CHUNKS = 10_000
-export const V5_MAX_TOTAL_SIZE = V5_CHUNK_SIZE * V5_MAX_CHUNKS
+export const V5_MAX_CHUNKS = 1_000_000
+export const V5_MAX_TOTAL_SIZE = Number.MAX_SAFE_INTEGER
 
 export type BlobStatus = 'created' | 'uploading' | 'uploaded' | 'finalizing' | 'ready' | 'failed' | 'cancelled' | 'deleted'
 

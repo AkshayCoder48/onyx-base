@@ -75,8 +75,9 @@ export function middleware(req: NextRequest) {
     res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
     res.headers.set(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, X-Requested-With, Accept, X-Api-Key, Idempotency-Key, X-Idempotency-Key',
+      'Authorization, Content-Type, X-Requested-With, Accept, X-Api-Key, X-Share-Token, Idempotency-Key, X-Idempotency-Key, Range, If-None-Match',
     )
+    res.headers.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, ETag, X-File-Name, X-File-Size')
     res.headers.set('Access-Control-Max-Age', '86400')
     res.headers.set('Access-Control-Allow-Credentials', 'true')
     return res
@@ -86,7 +87,8 @@ export function middleware(req: NextRequest) {
   const res = NextResponse.next()
   res.headers.set('Access-Control-Allow-Origin', origin)
   res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-  res.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With, Accept, X-Api-Key, Idempotency-Key, X-Idempotency-Key')
+  res.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With, Accept, X-Api-Key, X-Share-Token, Idempotency-Key, X-Idempotency-Key, Range, If-None-Match')
+  res.headers.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, ETag, X-File-Name, X-File-Size')
   res.headers.set('Access-Control-Allow-Credentials', 'true')
   res.headers.set('Vary', 'Origin')
   return res

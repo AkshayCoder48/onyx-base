@@ -36,8 +36,11 @@ export async function GET(req: NextRequest) {
 
   const bucket = req.nextUrl.searchParams.get('bucket')
   const filtered = bucket ? files.filter((f) => (f.bucket ?? null) === bucket) : files
-  const maxFileUploadBytes = effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId))
-  const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
+  const maxFileUploadBytes = Math.max(
+    effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+    Number.MAX_SAFE_INTEGER,
+  )
+  const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER
 
   const body = uok({
     files: filtered.map((f) => fileView(f, origin)),
@@ -78,7 +81,7 @@ export async function POST(req: NextRequest) {
   if (!(file instanceof File)) return uerr('VALIDATION_ERROR', 'No `file` field found in the upload.', 400)
   const label = (form.get('label') as string | null)?.trim() || null
   const bucket = (form.get('bucket') as string | null)?.trim()?.toLowerCase() || null
-  const publicFlag = form.get('public')
+  const publicFlag = form.get('public') ?? form.get('isPublic')
   const isPublic = publicFlag === null ? true : publicFlag !== 'false'
 
   const { uploadFile } = await import('@/lib/data-store')
@@ -102,13 +105,13 @@ export async function POST(req: NextRequest) {
     })
     if ('error' in result) {
       const msg = result.error
-      const status = /not available|not configured|incomplete/i.test(msg) ? 503 : /exceeds|limit|too large|too big/i.test(msg) ? 413 : 502
+      const status = /not available|not configured|incomplete/i.test(msg) ? 503 : /quota|exceeds|too large|too big/i.test(msg) ? 413 : 502
       return uerr('UPLOAD_FAILED', msg, status as 413 | 502 | 503)
     }
-    const durable = await awaitDurabilityGate(user.userId, 'file.upload', { strict: true }).catch(() => false)
+    const durable = await awaitDurabilityGate(user.userId, 'file.upload', { strict: true, budgetMs: 4000 }).catch(() => false)
     const origin = new URL(req.url).origin
     const f = result.record
-    const view = { id: f.fileId, fileId: f.fileId, fileName: f.fileName, mimeType: f.mimeType, size: f.size, storageMode: f.storageMode ?? 'server', bucket: f.bucket ?? null, label: f.label, isPublic: f.isPublic, downloads: f.downloads, createdAt: f.createdAt, url: `${origin}/f/${f.fileId}` }
+    const view = { id: f.fileId, fileId: f.fileId, fileName: f.fileName, mimeType: f.mimeType, size: f.size, storageMode: f.storageMode ?? 'server', bucket: f.bucket ?? null, label: f.label, isPublic: f.isPublic, downloads: f.downloads, createdAt: f.createdAt, url: `${origin}/f/${f.fileId}`, parts: f.parts?.length ?? 1 }
     return new Response(JSON.stringify({ success: true, ok: true, data: { file: view, durable }, file: view, meta: { requestId: 'req_' + Math.random().toString(36).slice(2, 10) } }), { status: 201, headers: { 'Content-Type': 'application/json; charset=utf-8' } })
   } catch (err) {
     console.error('[unified files] upload failed:', err)

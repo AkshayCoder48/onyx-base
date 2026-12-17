@@ -2,8 +2,7 @@ import { NextRequest } from 'next/server'
 import { withPublicApiHandler } from '@/lib/with-api-handler'
 import { checkShareLinkForOwner, recordShareAccess } from '@/lib/fusion/share'
 import { isFileExpired } from '@/lib/fusion/tools'
-import { getCachedFileDownloadUrl } from '@/lib/telegram'
-import { resolveFileBotToken, resolveFileBotApiBaseUrl, findFileById } from '@/lib/data-store'
+import { findFileById } from '@/lib/data-store'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -53,19 +52,17 @@ export const GET = withPublicApiHandler('share.file', async (req: NextRequest) =
       return Response.json({ ok: false, error: 'The shared file no longer exists.' }, { status: 404 })
     }
     await recordShareAccess(auth, link, { ip, ok: true, download })
-    const dl = await getCachedFileDownloadUrl(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
-    if (!dl) {
+    const { streamFileRecordResponse } = await import('@/lib/file-stream')
+    const streamed = await streamFileRecordResponse(file, {
+      rangeHeader: req.headers.get('range'),
+      inline: !download,
+      asAttachment: download,
+      cacheControl: 'private, no-store',
+    })
+    if (!streamed) {
       return Response.json({ ok: false, error: 'Storage is temporarily unreachable.' }, { status: 502 })
     }
-    const upstream = await fetch(dl.url)
-    if (!upstream.ok || !upstream.body) {
-      return Response.json({ ok: false, error: 'Storage is temporarily unreachable.' }, { status: 502 })
-    }
-    const headers = new Headers()
-    headers.set('Content-Type', file.mimeType || 'application/octet-stream')
-    const safeName = encodeURIComponent(file.fileName).replace(/'/g, '%27')
-    headers.set('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${safeName}"; filename*=UTF-8''${safeName}`)
-    return new Response(upstream.body, { status: 200, headers })
+    return streamed
   }
   return Response.json({ ok: false, error: 'Link not found.' }, { status: 404 })
 })

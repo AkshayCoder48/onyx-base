@@ -24,23 +24,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!file) return uerr('FILE_NOT_FOUND', `File "${id}" not found.`, 404)
 
   if (req.nextUrl.searchParams.get('download') === '1') {
-    // Stream the bytes from Telegram storage (URL-cached getFile; the body
-    // streams through fetch — no full-file buffering beyond the platform's
-    // own chunking).
-    const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-    const { getCachedFileDownloadUrl } = await import('@/lib/telegram')
-    const dl = await getCachedFileDownloadUrl(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
-    if (!dl) return uerr('DOWNLOAD_FAILED', 'The file bytes could not be fetched from storage.', 502)
-    const upstream = await fetch(dl.url, { headers: { 'User-Agent': 'OnyxBase-Files/1.0' } })
-    if (!upstream.ok || !upstream.body) return uerr('DOWNLOAD_FAILED', `Storage returned HTTP ${upstream.status}.`, 502)
+    const { streamFileRecordResponse } = await import('@/lib/file-stream')
     const asAttachment = req.nextUrl.searchParams.get('as') === 'attachment'
-    const headers: Record<string, string> = {
-      'Content-Type': file.mimeType || 'application/octet-stream',
-      'Content-Length': String(file.size),
-      'Cache-Control': 'no-store',
-    }
-    if (asAttachment) headers['Content-Disposition'] = `attachment; filename="${encodeURIComponent(file.fileName)}"`
-    return new Response(upstream.body, { status: 200, headers })
+    const streamed = await streamFileRecordResponse(file, {
+      rangeHeader: req.headers.get('range'),
+      asAttachment,
+      inline: !asAttachment,
+      cacheControl: 'no-store',
+    })
+    if (!streamed) return uerr('DOWNLOAD_FAILED', 'The file bytes could not be fetched from storage.', 502)
+    return streamed
   }
 
   const origin = new URL(req.url).origin

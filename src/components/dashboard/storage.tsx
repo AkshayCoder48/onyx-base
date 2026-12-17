@@ -118,7 +118,7 @@ type FamilyFilter = (typeof FAMILY_FILTERS)[number]
 type SortField = 'name' | 'size' | 'date'
 type SortDir = 'asc' | 'desc'
 
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024 // 2 GB hard ceiling (app-side)
+const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER // Unlimited file size (auto-chunked)
 
 /* ─── On-demand Telegram link state machine (ported verbatim) ─────────────── */
 
@@ -289,11 +289,7 @@ export function CloudStorageView() {
     if (!list || list.length === 0) return
     const f = list[0]
     if (f.size > MAX_FILE_SIZE) {
-      toast.error(`File is ${(f.size / 1024 / 1024).toFixed(1)} MB — the 2 GB per-file limit was exceeded.`)
-      return
-    }
-    if (maxUploadBytes && f.size > maxUploadBytes) {
-      toast.error(`File is ${formatBytes(f.size)} — this server's current upload limit is ${formatBytes(maxUploadBytes)}.`)
+      toast.error(`File exceeds JavaScript safe integer byte limit.`)
       return
     }
     setSelectedFile(f)
@@ -716,15 +712,11 @@ export function CloudStorageView() {
                 <Switch checked={isPublic} onCheckedChange={setIsPublic} aria-label="Public file" />
               </div>
 
-              {selectedFile.size > 50 * 1024 * 1024 && (
-                <div className="flex items-start gap-2 rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-[11px] leading-relaxed text-amber-400">
+              {selectedFile.size > 3.5 * 1024 * 1024 && (
+                <div className="flex items-start gap-2 rounded-md border border-emerald-400/25 bg-emerald-400/10 p-3 text-[11px] leading-relaxed text-emerald-300">
                   <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                   <span>
-                    Files over 50 MB require a self-hosted{' '}
-                    <a className="underline" href="https://github.com/tdlib/telegram-bot-api" target="_blank" rel="noreferrer">
-                      local Telegram Bot API server
-                    </a>{' '}
-                    for upload, and over 20 MB for download via <code className="font-mono">getFile</code>. The 2 GB ceiling is enforced app-side either way.
+                    Large file detected — uploads automatically stream in 3.5 MB chunked parts with retries and full Range-seek streaming on download, with no 50 MB or 2 GB limit.
                   </span>
                 </div>
               )}

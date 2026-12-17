@@ -375,13 +375,12 @@ export async function compressFiles(
 ): Promise<{ ok: true; fileId: string; entries: number; bytes: number } | { ok: false; error: string }> {
   if (fileIds.length === 0) return { ok: false, error: 'No files selected.' }
   if (fileIds.length > 200) return { ok: false, error: 'Compress is capped at 200 files per archive.' }
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-  const { downloadDocumentBytes } = await import('@/lib/telegram')
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
   const inputs: ZipInput[] = []
   for (const fid of fileIds) {
     const file = findFileById(user.dbUserId, fid)
     if (!file) continue
-    const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+    const bytes = await downloadFileRecordBytes(file)
     if (bytes === null) continue
     // Prefix duplicates so stored names never collide inside the archive.
     inputs.push({ name: dedupeName(inputs, file.fileName), data: bytes })
@@ -421,9 +420,8 @@ export async function extractArchive(
 ): Promise<{ ok: true; created: Array<{ fileName: string; fileId: string; bytes: number }>; skipped: string[] } | { ok: false; error: string }> {
   const file = findFileById(user.dbUserId, zipFileId)
   if (!file) return { ok: false, error: 'Archive file not found.' }
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-  const { downloadDocumentBytes } = await import('@/lib/telegram')
-  const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
+  const bytes = await downloadFileRecordBytes(file)
   if (bytes === null) return { ok: false, error: 'The archive could not be read from storage.' }
   let entries
   try {
@@ -462,9 +460,8 @@ export async function extractArchive(
 export async function listArchive(user: AuthenticatedUser, zipFileId: string) {
   const file = findFileById(user.dbUserId, zipFileId)
   if (!file) return { error: 'Archive file not found.' }
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-  const { downloadDocumentBytes } = await import('@/lib/telegram')
-  const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
+  const bytes = await downloadFileRecordBytes(file)
   if (bytes === null) return { error: 'The archive could not be read from storage.' }
   try {
     const entries = unzipEntries(bytes)

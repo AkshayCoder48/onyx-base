@@ -411,6 +411,15 @@ export const SHARE_TOKEN_PERMISSIONS = [
 ] as const
 export type ShareTokenPermission = (typeof SHARE_TOKEN_PERMISSIONS)[number]
 
+export interface FilePartRef {
+  index: number
+  fileId: string
+  messageId?: number | null
+  bytes: number
+  storageMode?: 'server' | 'custom'
+  botApiBaseUrl?: string | null
+}
+
 export interface FileRecord {
   id: string
   /** Public, unguessable id used in the permanent download link, e.g. `f_a1b2c3...`. */
@@ -429,6 +438,10 @@ export interface FileRecord {
   telegramFileId: string
   /** Telegram file_unique_id (stable across bots). */
   telegramFileUniqueId: string
+  /** Optional multi-part chunks for files split across multiple Telegram documents. */
+  parts?: FilePartRef[]
+  /** Chunk byte size used when stored as multi-part chunks. */
+  chunkSize?: number
   /**
    * Which Telegram backend the file was uploaded to.
    * - `'server'` → the operator's env-configured bot (TELEGRAM_BOT_TOKEN +
@@ -4958,13 +4971,13 @@ export function generatePublicFileId(): string {
   return 'f_' + crypto.randomBytes(14).toString('hex').slice(0, 28)
 }
 
-/** Hard upper bound on a single upload: 2 GiB (Telegram's absolute ceiling). */
-export const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
+/** Effectively unlimited file size (multi-part Telegram chunking supports arbitrary sizes). */
+export const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER
 
 /**
  * Persist a file record AFTER the Telegram upload succeeded. The caller is
  * responsible for uploading via `sendDocumentFile` and passing the returned
- * SentDocument. Returns the stored record.
+ * SentDocument (or multi-part chunk list). Returns the stored record.
  */
 export function createFileRecord(
   dbUserId: string,
@@ -4981,6 +4994,10 @@ export function createFileRecord(
     botApiBaseUrl?: string | null
     /** Storage bucket to file the upload under (null = no bucket). */
     bucket?: string | null
+    /** Optional multi-part chunk list for files split across Telegram documents. */
+    parts?: FilePartRef[]
+    /** Chunk byte size used when stored as multi-part chunks. */
+    chunkSize?: number
   },
 ): FileRecord {
   const now = new Date().toISOString()
@@ -4994,6 +5011,7 @@ export function createFileRecord(
     telegramMessageId: opts.sent.messageId,
     telegramFileId: opts.sent.fileId,
     telegramFileUniqueId: opts.sent.fileUniqueId,
+    ...(opts.parts && opts.parts.length > 0 ? { parts: opts.parts, chunkSize: opts.chunkSize } : {}),
     storageMode: opts.storageMode ?? 'server',
     botApiBaseUrl: opts.botApiBaseUrl?.trim() || null,
     bucket: opts.bucket?.trim() || null,
@@ -5133,11 +5151,21 @@ export function deleteFileRecord(dbUserId: string, id: string): FileRecord | nul
   addTombstone(dbUserId, 'file', '', removed.id)
   saveToDisk()
   scheduleAccountSyncForDbUser(dbUserId)
+  const chatId = resolveFileChatId(removed)
+  const botToken = resolveFileBotToken(removed)
+  const botApiBaseUrl = resolveFileBotApiBaseUrl(removed)
+  const deletedMessageIds = new Set<number>()
   if (removed.telegramMessageId) {
-    const chatId = resolveFileChatId(removed)
-    const botToken = resolveFileBotToken(removed)
-    const botApiBaseUrl = resolveFileBotApiBaseUrl(removed)
+    deletedMessageIds.add(removed.telegramMessageId)
     void deleteFileMessage(removed.telegramMessageId, chatId, botToken, botApiBaseUrl)
+  }
+  if (Array.isArray(removed.parts)) {
+    for (const part of removed.parts) {
+      if (part.messageId && !deletedMessageIds.has(part.messageId)) {
+        deletedMessageIds.add(part.messageId)
+        void deleteFileMessage(part.messageId, chatId, botToken, botApiBaseUrl)
+      }
+    }
   }
   return removed
 }
@@ -5280,17 +5308,86 @@ export async function uploadFile(
           : 'Telegram storage is not available. The server operator has not configured the server-side Telegram bot, and you have not set up a custom Bot Token + Chat ID in Settings.',
     }
   }
-  // ─── Size-limit enforcement (BEFORE hitting Telegram) ─────────────────────
-  // The cloud Bot API caps uploads at 50 MB; a local Bot API server raises that
-  // to 2 GB. Enforce the right limit here so the user gets a clear, actionable
-  // error message instead of a confusing Telegram rejection.
-  const maxBytes = botApiBaseUrl ? LOCAL_BOT_API_LIMIT_BYTES : CLOUD_UPLOAD_LIMIT_BYTES
-  if (payload.size > maxBytes) {
-    const hint = botApiBaseUrl
-      ? 'The file exceeds the 2 GB local Bot API server limit.'
-      : 'The file exceeds the 50 MB cloud Bot API upload limit. To upload files up to 2 GB, configure a custom local Bot API server URL in Settings → Telegram chat ID.'
-    return { error: `File is ${(payload.size / 1024 / 1024).toFixed(1)} MB — ${hint}` }
+  // ─── Storage strategy: single document OR automatic multi-part chunking ──
+  // Cloud Bot API caps getFile downloads at 20 MB (and uploads at 50 MB);
+  // a local Bot API server caps at 2 GB. Any file larger than the safe
+  // single-document ceiling (16 MiB on cloud, 2 GB on local Bot API) is
+  // transparently sliced into 4 MiB Telegram chunk documents so ANY file size
+  // stores and downloads cleanly with zero 413 limits.
+  const singlePartCeiling = botApiBaseUrl ? LOCAL_BOT_API_LIMIT_BYTES : 16 * 1024 * 1024
+  if (payload.size > singlePartCeiling) {
+    const autoChunkSize = 4 * 1024 * 1024
+    const chunkCount = Math.ceil(payload.size / autoChunkSize)
+    const uploadedParts: FilePartRef[] = []
+    const batchId = crypto.randomUUID()
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * autoChunkSize
+      const end = Math.min(start + autoChunkSize, payload.size)
+      const slice = payload.file.slice(start, end)
+      let sentChunk = await sendDocumentFile(
+        {
+          file: slice,
+          fileName: `${batchId}.part${String(i).padStart(6, '0')}`,
+          mimeType: 'application/octet-stream',
+          caption: `onyxbase-part|${dbUserId}|${i + 1}/${chunkCount}|${payload.fileName.slice(0, 80)}`,
+        },
+        chatId,
+        botToken,
+        botApiBaseUrl,
+      )
+      if (!sentChunk.ok && /429|too many requests|flood|timeout|network/i.test(sentChunk.error)) {
+        await new Promise((r) => setTimeout(r, 2000))
+        sentChunk = await sendDocumentFile(
+          {
+            file: slice,
+            fileName: `${batchId}.part${String(i).padStart(6, '0')}`,
+            mimeType: 'application/octet-stream',
+            caption: `onyxbase-part|${dbUserId}|${i + 1}/${chunkCount}|${payload.fileName.slice(0, 80)}`,
+          },
+          chatId,
+          botToken,
+          botApiBaseUrl,
+        )
+      }
+      if (!sentChunk.ok) {
+        for (const p of uploadedParts) {
+          if (p.messageId) void deleteFileMessage(p.messageId, chatId, botToken, botApiBaseUrl)
+        }
+        return { error: sentChunk.error }
+      }
+      uploadedParts.push({
+        index: i,
+        fileId: sentChunk.document.fileId,
+        messageId: sentChunk.document.messageId,
+        bytes: end - start,
+        storageMode,
+        botApiBaseUrl: botApiBaseUrl || null,
+      })
+    }
+    const first = uploadedParts[0]
+    const record = createFileRecord(dbUserId, {
+      sent: {
+        messageId: first?.messageId ?? 0,
+        fileId: first?.fileId ?? '',
+        fileUniqueId: first?.fileId ?? '',
+        fileName: payload.fileName,
+        mimeType: payload.mimeType,
+        fileSize: payload.size,
+      },
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      size: payload.size,
+      label: payload.label,
+      isPublic: payload.isPublic,
+      storageMode,
+      botApiBaseUrl,
+      bucket: payload.bucket ?? null,
+      parts: uploadedParts,
+      chunkSize: autoChunkSize,
+    })
+    return { record }
   }
+
   const sent = await sendDocumentFile(
     {
       file: payload.file,
@@ -5329,6 +5426,8 @@ export function fileView(f: FileRecord, origin: string) {
     fileName: f.fileName,
     mimeType: f.mimeType,
     size: f.size,
+    chunkCount: Array.isArray(f.parts) ? f.parts.length : 1,
+    chunkSize: f.chunkSize ?? null,
     storageMode: f.storageMode ?? 'server',
     /** Whether the file was uploaded via a local Bot API server (null/empty = cloud). */
     botApiBaseUrl: f.botApiBaseUrl ?? null,

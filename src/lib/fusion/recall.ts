@@ -65,7 +65,7 @@ export async function createSpace(
     chunkCount: 0,
   }
   putRecord(user, FUSION_COLLECTIONS.recallSpaces, space.id, space)
-  await flushFusion(user, 'recall.space.create', { strict: true })
+  await flushFusion(user, 'recall.space.create', { strict: true, budgetMs: 8000 })
   return space
 }
 
@@ -194,7 +194,7 @@ export async function ingestDocument(
       doc.error = r.error
       putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
       await refreshSpaceCounters(user, space)
-      await flushFusion(user, 'recall.doc.unsupported', { strict: true })
+      await flushFusion(user, 'recall.doc.unsupported', { strict: true, budgetMs: 8000 })
       return doc
     }
     if (r.note && !r.text) {
@@ -202,7 +202,7 @@ export async function ingestDocument(
       doc.error = r.note
       putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
       await refreshSpaceCounters(user, space)
-      await flushFusion(user, 'recall.doc.failed', { strict: true })
+      await flushFusion(user, 'recall.doc.failed', { strict: true, budgetMs: 8000 })
       return doc
     }
     text = r.text
@@ -298,7 +298,7 @@ export async function indexDocument(user: AuthenticatedUser, space: KnowledgeSpa
   putRecord(user, FUSION_COLLECTIONS.recallDocs, doc.id, doc)
   // Refresh the space counters.
   await refreshSpaceCounters(user, space)
-  await flushFusion(user, 'recall.doc.index', { strict: true })
+  await flushFusion(user, 'recall.doc.index', { strict: true, budgetMs: 8000 })
   return doc
 }
 
@@ -310,11 +310,11 @@ export async function reindexDocument(user: AuthenticatedUser, docId: string): P
   if (!space) return { error: 'The owning space no longer exists.' }
   let text: string
   if (doc.fileId) {
-    const { findFileById, resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-    const { downloadDocumentBytes } = await import('@/lib/telegram')
+    const { findFileById } = await import('@/lib/data-store')
+    const { downloadFileRecordBytes } = await import('@/lib/file-stream')
     const file = findFileById(user.dbUserId, doc.fileId)
     if (!file) return { error: 'The stored source file is gone — re-upload the document.' }
-    const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+    const bytes = await downloadFileRecordBytes(file)
     if (bytes === null) return { error: 'The stored bytes could not be read from storage.' }
     const r = extractDocumentText(bytes, doc.filename)
     if (!r.ok) return { error: r.error }

@@ -42,16 +42,16 @@ export const POST = withApiHandler({
     const user = ctx.user as import('@/lib/auth').AuthenticatedUser
     const recall = await import('@/lib/fusion/recall')
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
-    const spaceId = String(body.spaceId ?? body.space ?? '')
+    const spaceId = String(body.spaceId ?? body.space_id ?? body.space ?? '')
     const space = await recall.getSpace(user, spaceId)
     if (!space) return ctx.fail('Space not found. POST /api/fusion/recall/spaces first.', 404)
-    const source = String(body.source ?? 'text')
+    const source = String(body.source ?? (body.fileId ? 'file' : body.url ? 'url' : 'text'))
 
     if (source === 'text') {
-      const text = String(body.text ?? '')
+      const text = String(body.text ?? body.content ?? '')
       if (!text.trim()) return ctx.fail('Field `text` is required for source=text.', 400)
       const r = await recall.ingestDocument(user, space, {
-        filename: String(body.filename ?? 'document.txt'),
+        filename: String(body.filename ?? body.title ?? body.name ?? 'document.txt'),
         text,
         source: 'paste',
       })
@@ -78,13 +78,13 @@ export const POST = withApiHandler({
     }
 
     if (source === 'file') {
-      const { findFileById, resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-      const { downloadDocumentBytes } = await import('@/lib/telegram')
+      const { findFileById } = await import('@/lib/data-store')
+      const { downloadFileRecordBytes } = await import('@/lib/file-stream')
       const fileId = String(body.fileId ?? '')
       if (!fileId) return ctx.fail('Field `fileId` is required for source=file.', 400)
       const file = findFileById(user.dbUserId, fileId)
       if (!file) return ctx.fail('Stored file not found.', 404)
-      const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+      const bytes = await downloadFileRecordBytes(file)
       if (bytes === null) return ctx.fail('The stored bytes could not be read from storage.', 502)
       const r = await recall.ingestDocument(user, space, {
         filename: file.fileName,

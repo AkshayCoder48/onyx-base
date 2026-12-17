@@ -43,25 +43,19 @@ export async function GET(req: NextRequest) {
     files = listFileRecords(user.dbUserId)
   }
   const views = files.map((f) => fileView(f, getPublicOrigin(req)))
-  const maxFileUploadBytes = effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId))
+  const maxFileUploadBytes = Math.max(
+    effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+    Number.MAX_SAFE_INTEGER,
+  )
   return ok({ files: views, maxFileSize: MAX_FILE_SIZE, maxFileUploadBytes })
 }
 
 /**
  * POST /v1/files
  * Auth: Authorization: Bearer kv_live_xxx
- * Body: multipart/form-data with a `file` field (any extension, up to 2 GB).
+ * Body: multipart/form-data with a `file` field (any extension, auto-chunked for unlimited sizes).
  *
- * Optional form fields: `label`, `public` ("true"|"false").
- *
- * Uploads the file to the user's Telegram chat and returns a permanent
- * download URL. Designed for terminal/CLI/code use — `curl`, `onyx upload`,
- * or any HTTP client.
- *
- *   curl -X POST https://your-server/v1/files \
- *     -H "Authorization: Bearer kv_live_xxx" \
- *     -F "file=@./report.pdf" \
- *     -F "label=Q3 report"
+ * Optional form fields: `label`, `public` ("true"|"false"), `bucket`.
  */
 export async function POST(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
@@ -84,7 +78,7 @@ export async function POST(req: NextRequest) {
   if (!z.ok) return authorizeFailResponse(z)
 
   const label = (form.get('label') as string | null)?.trim() || null
-  const publicFlag = form.get('public')
+  const publicFlag = form.get('public') ?? form.get('isPublic')
   const bucket = (form.get('bucket') as string | null)?.trim()?.toLowerCase() || null
   const isPublic = publicFlag === null ? true : publicFlag !== 'false'
 
@@ -93,9 +87,6 @@ export async function POST(req: NextRequest) {
 
   let result: Awaited<ReturnType<typeof uploadFile>>
   try {
-    // Bucket routing: a named bucket must exist; a PRIVATE bucket forces
-    // the file private regardless of the isPublic flag (a public bucket never
-    // makes an explicitly-private file public).
     let bucketAccess: 'public' | 'private' | null = null
     if (bucket) {
       const { getBucket } = await import('@/lib/buckets')
@@ -118,31 +109,27 @@ export async function POST(req: NextRequest) {
   }
 
   if ('error' in result) {
-    // Honest error mapping (the old code answered 413 for EVERY failure).
     const msg = result.error
     const status =
       /not available|not configured|incomplete/i.test(msg) ? 503
-      : /exceeds|limit/i.test(msg) ? 413
+      : /quota|exceeds|limit/i.test(msg) ? 413
       : 502
     return fail(msg, status)
   }
 
-  // Durable upload (fast-file semantics — same contract as /api/files): the
-  // bytes are permanent the moment sendDocument returned; the metadata pin
-  // gets a SHORT-bounded wait so a Telegram flood window can't stall a 90KB
-  // upload for 30s. Honest `metadataPending` when the pin is still flushing.
-  const durable = await awaitDurabilityGate(user.userId, 'file.upload', { budgetMs: 4000 }).catch(() => false)
+  const durable = await awaitDurabilityGate(user.userId, 'file.upload', { strict: true, budgetMs: 4000 }).catch(() => false)
 
   await logAction(user, 'file.upload', undefined, `${fileName} (${file.size} bytes)`, 'api')
 
   return ok({
     file: fileView(result.record, getPublicOrigin(req)),
     durable,
-    /** Bytes are permanently stored on Telegram (sendDocument succeeded). */
     fileDurable: true,
-    /** Core-doc pin still flushing in the background (true = not yet confirmed). */
     metadataPending: !durable,
     maxFileSize: MAX_FILE_SIZE,
-    maxFileUploadBytes: effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+    maxFileUploadBytes: Math.max(
+      effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+      Number.MAX_SAFE_INTEGER,
+    ),
   })
 }

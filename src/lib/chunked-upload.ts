@@ -82,12 +82,11 @@ import { deleteKvMessage, getFileDownloadUrl } from '@/lib/telegram'
  *  20 MB getFile download limit. */
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024
 
-/** Chunks per upload ceiling (= 40 GB at the default chunk size — comfortably
- *  beyond the 2 GB local-Bot-API ceiling). */
-export const MAX_CHUNKS = 10_000
+/** Effectively unlimited chunks per upload (arbitrary file sizes supported). */
+export const MAX_CHUNKS = 1_000_000
 
-/** Hard ceiling on a single upload (matches the local Bot API 2 GB limit). */
-export const MAX_TOTAL_SIZE = 2 * 1024 * 1024 * 1024
+/** Unlimited logical file size ceiling. */
+export const MAX_TOTAL_SIZE = Number.MAX_SAFE_INTEGER
 
 /** Workspaces older than this are garbage-collected from /tmp. */
 export const SESSION_TTL_MS = 2 * 60 * 60 * 1000
@@ -121,18 +120,13 @@ export function planUpload(meta: {
 }): UploadPlan {
   const size = Math.floor(meta.size)
   if (!Number.isFinite(size) || size <= 0) throw new Error('File size must be a positive number.')
-  if (size > MAX_TOTAL_SIZE) {
-    throw new Error(
-      `File is ${(size / 1024 / 1024).toFixed(1)} MB — the hard ceiling is 2 GB (local Bot API limit).`,
-    )
-  }
   const chunkSize = Math.min(
     Math.max(Math.floor(meta.chunkSize ?? DEFAULT_CHUNK_SIZE), 256 * 1024), // ≥ 256 KB
-    32 * 1024 * 1024, // ≤ 32 MB
+    16 * 1024 * 1024, // ≤ 16 MB so cloud Bot API getFile (20 MB cap) always resolves every chunk
   )
   const chunkCount = Math.ceil(size / chunkSize)
   if (chunkCount > MAX_CHUNKS) {
-    throw new Error(`File needs ${chunkCount} chunks — the maximum is ${MAX_CHUNKS}.`)
+    throw new Error(`File needs ${chunkCount} chunks — increase chunkSize so chunkCount ≤ ${MAX_CHUNKS}.`)
   }
   return {
     uploadId: randomUUID(),
@@ -218,17 +212,64 @@ export interface BotTarget {
   botApiBaseUrl: string
 }
 
+/** Verify that every staged chunk exists on Telegram with the expected byte size. */
+export async function verifyStagedChunks(
+  plan: Pick<UploadPlan, 'size' | 'chunkSize' | 'chunkCount'>,
+  refs: (ChunkRef & { bot: BotTarget })[],
+): Promise<{ ok: true; verified: number; missing: number[]; mismatched: number[] } | { ok: false; verified: number; missing: number[]; mismatched: number[]; error: string }> {
+  const missing: number[] = []
+  const mismatched: number[] = []
+  let verified = 0
+  const byIndex = new Map<number, ChunkRef & { bot: BotTarget }>()
+  for (const r of refs) byIndex.set(r.index, r)
+
+  const checkIndexes: number[] = []
+  for (let i = 0; i < plan.chunkCount; i++) {
+    if (!byIndex.has(i)) missing.push(i)
+    else checkIndexes.push(i)
+  }
+
+  const CONCURRENCY = 8
+  for (let start = 0; start < checkIndexes.length; start += CONCURRENCY) {
+    const batch = checkIndexes.slice(start, start + CONCURRENCY)
+    await Promise.all(
+      batch.map(async (idx) => {
+        const ref = byIndex.get(idx)!
+        const expected = chunkExpectedSize(plan.size, plan.chunkSize, plan.chunkCount, idx)
+        const resolved = await getFileDownloadUrl(ref.fileId, ref.bot.botToken, ref.bot.botApiBaseUrl)
+        if (!resolved) {
+          missing.push(idx)
+          return
+        }
+        if (resolved.fileSize !== null && resolved.fileSize !== expected) {
+          mismatched.push(idx)
+          return
+        }
+        verified++
+      }),
+    )
+  }
+
+  missing.sort((a, b) => a - b)
+  mismatched.sort((a, b) => a - b)
+  if (missing.length > 0 || mismatched.length > 0) {
+    return {
+      ok: false,
+      verified,
+      missing,
+      mismatched,
+      error:
+        missing.length > 0
+          ? `Missing or unresolvable chunks: ${missing.slice(0, 10).join(', ')}`
+          : `Size-mismatched chunks: ${mismatched.slice(0, 10).join(', ')}`,
+    }
+  }
+  return { ok: true, verified, missing: [], mismatched: [] }
+}
+
 /**
- * Download all staged chunks and assemble them into ONE Blob for the final
- * Telegram upload.
- *
- * Verifies, per chunk, that Telegram's reported file size matches the expected
- * chunk size BEFORE downloading — corrupt or superseded parts fail fast with a
- * clear error instead of producing a corrupt file.
- *
- * Memory strategy: identical to v1 — the final Blob is exactly ONE in-memory
- * copy of the file. The per-chunk downloads stream to a transient /tmp
- * workspace which is ALWAYS removed before returning.
+ * Download all staged chunks and assemble them into ONE Blob for small files.
+ * Large files stay stored as FileRecord.parts so they stream without OOM.
  */
 export async function downloadAndAssemble(
   plan: Pick<UploadPlan, 'size' | 'chunkSize' | 'chunkCount' | 'mimeType'>,

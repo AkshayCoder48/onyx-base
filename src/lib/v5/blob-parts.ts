@@ -70,11 +70,11 @@ export const V5_PART_SIZE = (() => {
   return 4 * 1024 * 1024
 })()
 
-/** Max parts per blob (512 × 4 MiB = 2 GiB). */
-export const V5_PARTS_MAX = 512
+/** Max parts per blob (supports multi-terabyte files). */
+export const V5_PARTS_MAX = 1_000_000
 
-/** Hard ceiling on one parts-mode blob. */
-export const V5_PARTS_MAX_TOTAL = V5_PART_SIZE * V5_PARTS_MAX
+/** Unlimited logical ceiling on one parts-mode blob. */
+export const V5_PARTS_MAX_TOTAL = Number.MAX_SAFE_INTEGER
 
 /** KV collection holding manifests, part records and the dedup index. */
 const BLOBMETA_COLLECTION = 'v5_blobmeta'

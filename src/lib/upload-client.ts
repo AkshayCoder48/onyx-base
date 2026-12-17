@@ -35,14 +35,14 @@ export interface UploadedFile {
   [k: string]: unknown
 }
 
-/** Below this size a single multipart request is the better transport. */
-export const SINGLE_SHOT_LIMIT = 8 * 1024 * 1024
+/** Below this size a single multipart request is safe under Vercel's ~4.5 MB cap. */
+export const SINGLE_SHOT_LIMIT = 3.5 * 1024 * 1024
 
-/** 4 MB chunks sit safely under every hop's body limit. */
-const CHUNK_SIZE = 4 * 1024 * 1024
+/** 3.5 MB chunks sit safely under every hop's body limit (Vercel, Cloudflare, proxies). */
+const CHUNK_SIZE = Math.floor(3.5 * 1024 * 1024)
 
 /** Per-chunk network retries before giving up. */
-const CHUNK_RETRIES = 3
+const CHUNK_RETRIES = 5
 
 export interface UploadOptions {
   label?: string | null
@@ -65,6 +65,7 @@ interface ChunkResponse {
   ok: boolean
   messageId?: number
   fileId?: string
+  bytes?: number
   storageMode?: 'server' | 'custom'
   botApiBaseUrl?: string | null
   error?: string
@@ -84,7 +85,7 @@ function authHeaders(apiKey: string): Record<string, string> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /**
- * Upload a File with automatic transport selection and bounded retries.
+ * Upload a File with automatic transport selection, 413 fallback, and bounded retries.
  * Throws Error with a human-readable message on final failure (after having
  * cleaned up any staged chunks via abort).
  */
@@ -100,14 +101,14 @@ export async function uploadFileResilient(
   return chunked(apiKey, file, opts)
 }
 
-// ─── Single-shot (≤ 8 MB) ─────────────────────────────────────────────────────
+// ─── Single-shot (≤ 3.5 MB, with automatic 413 chunked fallback) ────────────
 
 async function singleShot(apiKey: string, file: File, opts: UploadOptions): Promise<UploadedFile> {
   opts.onProgress?.({ phase: 'single', sentBytes: 0, totalBytes: file.size })
   const form = new FormData()
   form.append('file', file, file.name)
   if (opts.label) form.append('label', opts.label)
-  if (opts.isPublic === false) form.append('isPublic', 'false')
+  if (opts.isPublic === false) form.append('public', 'false')
   if (opts.bucket) form.append('bucket', opts.bucket)
 
   const res = await fetch('/api/files', {
@@ -116,6 +117,9 @@ async function singleShot(apiKey: string, file: File, opts: UploadOptions): Prom
     body: form,
     signal: opts.signal,
   })
+  if (res.status === 413) {
+    return chunked(apiKey, file, opts)
+  }
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; file?: UploadedFile; error?: string }
   if (!res.ok || !data.ok || !data.file) {
     throw new Error(data.error || `Upload failed (HTTP ${res.status}).`)
@@ -124,21 +128,22 @@ async function singleShot(apiKey: string, file: File, opts: UploadOptions): Prom
   return data.file
 }
 
-// ─── Chunked protocol v2 (> 8 MB) ────────────────────────────────────────────
+// ─── Chunked protocol v2 (> 3.5 MB, unlimited total size) ───────────────────
 
 async function chunked(apiKey: string, file: File, opts: UploadOptions): Promise<UploadedFile> {
   const total = file.size
 
   // 1. init — mint the plan (stateless).
   opts.onProgress?.({ phase: 'init', sentBytes: 0, totalBytes: total })
-  let init = await postJson<InitResponse>('/api/files/upload/init', apiKey, {
+  const init = await postJson<InitResponse>('/api/files/upload/init', apiKey, {
     fileName: file.name,
     mimeType: file.type || 'application/octet-stream',
     size: total,
     label: opts.label ?? null,
     isPublic: opts.isPublic !== false,
+    bucket: opts.bucket ?? null,
     chunkSize: CHUNK_SIZE,
-  })
+  }, opts.signal)
   if (!init.ok || !init.uploadId) {
     throw new Error(init.error || 'Upload init failed.')
   }

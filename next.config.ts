@@ -29,7 +29,7 @@ const nextConfig: NextConfig = {
   // use the chunked upload API (`/api/files/upload/*`), which reassembles on
   // disk and never buffers the whole body in memory.
   experimental: {
-    proxyClientMaxBodySize: "64mb",
+    proxyClientMaxBodySize: "256mb",
   },
 };
 

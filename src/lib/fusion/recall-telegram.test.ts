@@ -20,7 +20,7 @@ test('Recall collections are registered as Fusion system collections and flush t
   assert.equal(recordsSrc.includes('upsertRecordsBulk'), true)
   assert.equal(recallSrc.includes('flushFusion'), true)
   assert.equal(recallSrc.includes('putRecordsBulk'), true)
-  assert.equal(recallSrc.includes("import('@/lib/telegram')"), true)
+  assert.equal(recallSrc.includes("import('@/lib/file-stream')"), true)
 })
 
 test('Recall creates space, ingests doc, searches by content/prefix/filename with accurate indexSize, and deletes cleanly', async () => {
