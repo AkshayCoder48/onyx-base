@@ -124,7 +124,7 @@ export function Overview() {
     <div>
       <PageHeader
         title="Overview"
-        description={`${user?.userId ?? '…'} · ${user?.isAdmin ? 'admin · unlimited' : (user?.plan ?? 'unlimited')} · v7 LSM storage engine`}
+        description={`${user?.userId ?? '…'} · ${user?.isAdmin ? 'admin · unlimited' : (user?.plan ?? 'unlimited')}`}
         actions={
           <button
             onClick={() => setView('database')}

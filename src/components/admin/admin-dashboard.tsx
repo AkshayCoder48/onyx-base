@@ -51,9 +51,9 @@ export function AdminDashboard() {
   const s = sys.data
 
   return (
-    <div className="min-h-screen space-y-4 bg-background p-4 lg:p-8">
+    <div className="min-h-screen space-y-3 bg-background p-3 sm:space-y-4 sm:p-4 lg:p-8">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold text-zinc-100">OnyxBase V10 · Administrator</h1>
+        <h1 className="text-sm font-semibold text-zinc-100 sm:text-lg"><span className="hidden sm:inline">OnyxBase V10 · </span>Administrator</h1>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => { void sys.refetch(); void users.refetch() }}>Refresh</Button>
           <Button size="sm" onClick={() => setAdminMode(false)}>Open my database</Button>

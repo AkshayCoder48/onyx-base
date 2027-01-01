@@ -65,3 +65,8 @@ npm run build && bash tests/run-integration.sh   # fake Telegram, real app
 ```
 
 Live verification against your account: Settings → *Run live storage self-test*.
+
+## Deployment
+
+Every push runs `.github/workflows/deploy.yml`: typecheck and tests, then a Vercel deployment
+(`main` → production, other branches → preview). It needs the `VERCEL_TOKEN` Actions secret.

@@ -344,8 +344,9 @@ export function PageHeader({
     <div className="mb-3 flex flex-col gap-2 sm:mb-5 sm:gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0 space-y-0.5 sm:space-y-1">
         {/* Compact text-lg heading — Inter, not display font. */}
-        <h2 className="text-base font-semibold tracking-tight sm:text-lg break-words text-zinc-100">{title}</h2>
-        {description && <p className="text-xs text-zinc-500 break-words sm:text-sm">{description}</p>}
+        {/* The top bar already names the view on phones. */}
+        <h2 className="sr-only text-lg font-semibold tracking-tight break-words text-zinc-100 sm:not-sr-only">{title}</h2>
+        {description && <p className="truncate text-xs text-zinc-500 sm:whitespace-normal sm:break-words sm:text-sm">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
