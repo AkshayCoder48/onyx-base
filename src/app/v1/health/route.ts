@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok } from '@/lib/auth'
 import { countRecords, countCollections } from '@/lib/data-store'
-import { pingTelegram } from '@/lib/telegram'
+import { pingTelegram } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 
@@ -11,7 +12,7 @@ export const runtime = 'nodejs'
  *
  * Returns service + storage status for the authenticated developer.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -30,15 +31,17 @@ export async function GET(req: NextRequest) {
     commit: process.env.VERCEL_GIT_COMMIT_SHA ?? null,
     user: user.userId,
     storage: {
-      engine: 'telegram',
+      engine: 'mtproto-saved-messages',
       records: recordCount,
       collections: collectionCount,
     },
     telegram: {
       configured: telegram.ok,
       reachable: telegram.ok,
-      chatType: telegram.chatType ?? null,
-      error: telegram.error ?? null,
+      latencyMs: telegram.latencyMs,
+      error: 'error' in telegram ? telegram.error : null,
     },
   })
 }
+
+export const GET = withAccount(GET_handler)

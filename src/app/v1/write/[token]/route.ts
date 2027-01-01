@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { fail, ok, coerceValue, detectValueType } from '@/lib/auth'
 import {
@@ -9,7 +10,6 @@ import {
   addLog,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
   findUserByDbId,
 } from '@/lib/data-store'
 import { isRecordExpired } from '@/lib/kv'
@@ -34,7 +34,7 @@ export const maxDuration = 30
  * capped. The owner's master API key is NEVER exposed — the write runs on the
  * owner's behalf.
  */
-export async function POST(
+async function POST_handler(
   req: NextRequest,
   { params }: { params: Promise<{ token: string }> },
 ) {
@@ -80,7 +80,7 @@ export async function POST(
   const ownerDbId = rec.userId
   const chatId = resolveChatId(ownerDbId)
   const botToken = resolveBotToken(ownerDbId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(ownerDbId)
+  const botApiBaseUrl = ''
   const owner = findUserByDbId(ownerDbId)
   const publicUserId = owner?.userId ?? 'shared'
   const existing =
@@ -245,3 +245,5 @@ export async function POST(
   fireWebhook(user, 'record.set', { collection, key, via: 'share-token:append', ip })
   return ok({ op: 'append', key: record.key, value: nextStr, type: 'string', collection })
 }
+
+export const POST = withAccount(POST_handler)

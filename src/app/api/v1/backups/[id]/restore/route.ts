@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { restoreBackup } from '@/lib/db-features'
@@ -10,7 +11,7 @@ export const maxDuration = 120
  * Body: { "mode": "merge" | "replace" }  (default merge: upsert-only;
  * replace also deletes keys that are absent from the snapshot).
  */
-export async function POST(
+async function POST_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -28,3 +29,5 @@ export async function POST(
     return fail(err instanceof Error ? err.message : 'Restore failed.', 404)
   }
 }
+
+export const POST = withAccount(POST_handler)

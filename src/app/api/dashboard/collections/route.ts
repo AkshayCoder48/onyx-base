@@ -1,10 +1,11 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
-import { v7Ok } from '@/lib/v7'
+import { v7Ok } from '@/lib/http-cache'
 import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate, isSystemCollection } from '@/lib/data-store'
 import { convergeAccountView } from '@/lib/kv'
 import { logAction } from '@/lib/kv'
-import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -21,7 +22,7 @@ export const maxDuration = 60
  * refetch right after creating a collection could NOT include it and the UI
  * regressed: "collection creation broken"). `fresh=1` (the client's immediate
  * post-mutation refetch) forces a real tip check. */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest) {
  * ~300ms while the pin was still a debounced 1s away; a serverless freeze in
  * that window silently dropped the "created" collection.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -65,15 +66,9 @@ export async function POST(req: NextRequest) {
 
   const durable = result.existed ? true : await awaitDurabilityGate(user.userId, `collection.create:${name}`)
   await logAction(user, 'collection.create', undefined, `name=${name}`, 'dashboard')
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'collection.create',
-      detail: `name=${name}`,
-      source: 'dashboard',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    resolveChatId(user.dbUserId),
-  )
+  
   return ok({ collection: { id: name, name }, existed: result.existed, durable, ...(durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

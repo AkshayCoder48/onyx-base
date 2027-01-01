@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listEmailRequests } from '@/lib/email-request-log'
@@ -10,7 +11,7 @@ export const runtime = 'nodejs'
  * non-sensitive field list). Used by the dashboard "Recent sends" list and
  * by automation clients that poll outcomes.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -29,3 +30,5 @@ export async function GET(req: NextRequest) {
   }))
   return ok({ requests })
 }
+
+export const GET = withAccount(GET_handler)

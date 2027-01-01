@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 import type { ApiErrorEntry } from '@/lib/error-log'
@@ -28,7 +29,7 @@ function dayKey(iso: string): string {
   return iso.slice(0, 10)
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -138,3 +139,5 @@ export async function GET(req: NextRequest) {
     },
   })
 }
+
+export const GET = withAccount(GET_handler)

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import {
@@ -37,7 +38,7 @@ export const runtime = 'nodejs'
  * shared database or env var. The response carries ONLY the masked key
  * (e.g. mcpe_4c7b1e9a…1f3a); the raw key is never echoed back.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -148,8 +149,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export function GET() {
+function GET_handler() {
   return fail('Method not allowed. Use POST, or GET /api/credentials to list.', 405, {
     code: 'method_not_allowed',
   })
 }
+
+export const POST = withAccount(POST_handler)
+export const GET = withAccount(GET_handler)

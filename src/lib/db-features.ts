@@ -33,7 +33,6 @@ import {
   deleteRecord,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
   flushAccountSync,
   listCollections,
   SYSTEM_COLLECTION_NAMES,
@@ -43,7 +42,7 @@ import {
   sendGzippedJsonDocument,
   downloadJsonDocument,
   deleteTelegramMessageQuiet,
-} from '@/lib/telegram'
+} from '@/lib/mtproto/files'
 
 /** Collections that are bookkeeping — never versioned, never hook-fired. */
 export const SYSTEM_COLLECTIONS = SYSTEM_COLLECTION_NAMES
@@ -313,7 +312,7 @@ export async function createBackup(
 ): Promise<{ backup: BackupEntry; durable: boolean }> {
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   const records = await listRecordsAsync(user.dbUserId)
   const exportable = records
     .filter((r) => !SYSTEM_COLLECTIONS.has(r.collection))
@@ -337,16 +336,13 @@ export async function createBackup(
     JSON.stringify(payload),
     `onyxbase-backup-${user.userId}-${id}.json.gz`,
     `${BACKUP_MARKER}|id=${id}|keys=${exportable.length}`,
-    chatId,
-    botToken,
-    botApiBaseUrl,
   )
   if (!sent) throw new Error('Backup upload failed (storage unavailable).')
   const entry: BackupEntry = {
     id,
     fileId: sent.fileId,
     messageId: sent.messageId,
-    bytes: sent.bytes,
+    bytes: sent.fileSize ?? 0,
     keys: exportable.length,
     collections: new Set(exportable.map((r) => r[0])).size,
     createdAt: new Date().toISOString(),
@@ -370,7 +366,7 @@ export async function createBackup(
         /* registry row unreadable — just drop the row */
       }
       deleteRecord(user.dbUserId, BACKUPS_COLLECTION, r.key)
-      if (msgId) void deleteTelegramMessageQuiet(msgId, chatId, botToken, botApiBaseUrl)
+      if (msgId) void deleteTelegramMessageQuiet(msgId)
     }
   }
   const durable = await flushAccountSync(user.userId)
@@ -408,8 +404,8 @@ export async function restoreBackup(
   const backup = backups.find((b) => b.id === backupId)
   if (!backup) throw new Error(`Backup ${backupId} not found.`)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
-  const text = await downloadJsonDocument(backup.fileId, botToken, botApiBaseUrl)
+  const botApiBaseUrl = ''
+  const text = await downloadJsonDocument(backup.fileId)
   if (!text) throw new Error('Backup document is unreadable (expired or missing).')
   let payload: { records?: Array<[string, string, string, string, string[] | null, string | null]> }
   try {
@@ -497,7 +493,7 @@ export async function restoreHistoryVersion(
   }
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   const { record } = upsertRecord(user.dbUserId, user.userId, {
     collection,
     key,
@@ -523,7 +519,7 @@ export interface SweepResult {
 export async function sweepExpiredRecords(user: AuthenticatedUser): Promise<SweepResult> {
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   const rows = await listRecordsAsync(user.dbUserId)
   const now = Date.now()
   let swept = 0
@@ -680,7 +676,7 @@ export async function bulkOps(
   }
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   let applied = 0
   if (sets.length > 0) {
     applied += upsertRecordsBulk(user.dbUserId, user.userId, sets)

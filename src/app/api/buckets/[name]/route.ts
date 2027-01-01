@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -22,7 +23,7 @@ export const maxDuration = 60
  * file's own flag.
  */
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { name } = await params
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
   return uok({ bucket: r.bucket, existed: r.existed, durable: r.durable }, 201)
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
+async function PATCH_handler(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const { name } = await params
@@ -85,7 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ na
   return uok({ bucket, updated: true, durable: r.durable })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name?: string }> }) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const { name } = await params
@@ -95,3 +96,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   if (!r.ok) return uerr('BUCKET_NOT_FOUND', r.error, 404)
   return uok({ deleted: true, name, note: 'Files keep existing — they fall back to their own isPublic flag.', durable: r.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

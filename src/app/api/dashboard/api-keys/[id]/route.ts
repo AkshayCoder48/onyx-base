@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import {
@@ -7,7 +8,6 @@ import {
   type ApiKeyOpts,
 } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -23,7 +23,7 @@ export const maxDuration = 60
  * restrictions (scopes, expiry, allowlists, rate limits). Any field omitted
  * from the body is left unchanged; pass `null` explicitly to clear a field.
  */
-export async function PATCH(
+async function PATCH_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -46,13 +46,7 @@ export async function PATCH(
   if (!updated) return fail('API key not found.', 404)
 
   await logAction(user, 'apikey.update', undefined, `name=${updated.name}`, 'dashboard')
-  void sendEventMessage({
-    owner: user.userId,
-    event: 'apikey.update',
-    detail: `name=${updated.name}`,
-    source: 'dashboard',
-    ts: Math.floor(Date.now() / 1000),
-  })
+  
 
   return ok({
     apiKey: {
@@ -73,7 +67,7 @@ export async function PATCH(
 }
 
 /** DELETE /api/dashboard/api-keys/[id] — revoke an API key. */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -86,12 +80,9 @@ export async function DELETE(
   if (!apiKey) return fail('API key not found.', 404)
 
   await logAction(user, 'apikey.revoke', undefined, `name=${apiKey.name}`, 'dashboard')
-  void sendEventMessage({
-    owner: user.userId,
-    event: 'apikey.revoke',
-    detail: `name=${apiKey.name}`,
-    source: 'dashboard',
-    ts: Math.floor(Date.now() / 1000),
-  })
+  
   return ok({ revoked: true })
 }
+
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

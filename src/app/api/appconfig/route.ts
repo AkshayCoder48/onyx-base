@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -15,7 +16,7 @@ export const maxDuration = 60
  * POST /api/appconfig — set { key, value, description? } (upsert).
  * GET/PUT/DELETE /api/appconfig/{key} — read / replace / remove one.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeysRaw } = await import('@/lib/kv')
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -49,3 +50,6 @@ export async function POST(req: NextRequest) {
   })
   return uok({ key, value: body.value, updatedAt: r.updatedAt, durable: r.durable }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

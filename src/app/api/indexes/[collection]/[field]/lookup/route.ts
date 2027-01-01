@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -13,7 +14,7 @@ export const maxDuration = 60
 const IDX_COLLECTION = 'indexes'
 const mapKey = (collection: string, field: string, value: string) => `ix:${collection}/${field}/${encodeURIComponent(value)}`
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ collection: string; field: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ collection: string; field: string }> }) {
   const { collection, field } = await params
   const value = req.nextUrl.searchParams.get('value')
   if (value === null) return uerr('VALIDATION_ERROR', 'Query parameter `value` is required.', 400)
@@ -25,3 +26,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ coll
   const ids = (r?.value as { ids?: string[] } | null)?.ids ?? []
   return uok({ collection, field, value, ids, count: ids.length })
 }
+
+export const GET = withAccount(GET_handler)

@@ -50,35 +50,11 @@ interface HealthResponse {
   requestId?: string
 }
 
-interface QueueSnapshot {
-  total: number
-  pending: number
-  inFlight: number
-  durable: number
-  retrying: number
-  failed: number
-  reconciled: number
-  operations: Array<{
-    id: string
-    operation: string
-    collection: string
-    key: string
-    status: string
-    attempts: number
-    maxAttempts: number
-    lastError?: string
-    lastErrorCategory?: string
-    createdAt: number
-    updatedAt: number
-    nextAttemptAt: number
-  }>
-}
 
 export function DiagnosticsTab() {
   const api = useApi()
   const qc = useQueryClient()
   const [runningFull, setRunningFull] = useState(false)
-  const [retrying, setRetrying] = useState(false)
 
   const { data: health, refetch: refetchHealth, isFetching: healthFetching } = useQuery({
     queryKey: ['health'],
@@ -86,21 +62,14 @@ export function DiagnosticsTab() {
     refetchInterval: 30000,
   })
 
-  const { data: queue, refetch: refetchQueue } = useQuery({
-    queryKey: ['storage-queue'],
-    queryFn: () => api<QueueSnapshot>('/api/dashboard/diagnostics/queue'),
-    refetchInterval: 15000,
-  })
 
   async function runFullDiagnostic() {
     setRunningFull(true)
     try {
-      // Force fresh fetches of health + queue.
-      await Promise.all([refetchHealth(), refetchQueue()])
+      await refetchHealth()
       // Hit the Telegram probe endpoint directly.
       await api('/api/dashboard/status?forceProbe=1', { method: 'GET' })
       qc.invalidateQueries({ queryKey: ['health'] })
-      qc.invalidateQueries({ queryKey: ['storage-queue'] })
       qc.invalidateQueries({ queryKey: ['telegram-status'] })
       toast.success('Full diagnostic completed')
     } catch (err) {
@@ -110,18 +79,6 @@ export function DiagnosticsTab() {
     }
   }
 
-  async function retryAllFailed() {
-    setRetrying(true)
-    try {
-      const res = await api<{ retried: number }>('/api/dashboard/diagnostics/queue/retry', { method: 'POST' })
-      toast.success(`Re-queued ${res.retried} failed operation${res.retried === 1 ? '' : 's'}`)
-      refetchQueue()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Retry failed')
-    } finally {
-      setRetrying(false)
-    }
-  }
 
   const components = health?.components
   const overall: StatusLevel = health?.status ?? 'offline'
@@ -170,94 +127,6 @@ export function DiagnosticsTab() {
               </span>
             )}
           </div>
-        )}
-      </div>
-
-      {/* ── Durable write queue ── */}
-      <div className="panel">
-        <PanelHeader
-          title="Durable write queue"
-          meta={
-            queue ? (
-              <span className="font-mono">
-                {queue.pending} pending · {queue.inFlight} in flight · {queue.failed} failed
-              </span>
-            ) : undefined
-          }
-          actions={
-            <>
-              {queue && queue.failed > 0 && (
-                <Button size="sm" variant="outline" onClick={() => void retryAllFailed()} disabled={retrying} className="h-7 border-zinc-800 bg-transparent text-[12px] text-zinc-300 hover:bg-zinc-800/40">
-                  {retrying ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
-                  Retry all failed ({queue.failed})
-                </Button>
-              )}
-              <Button size="sm" variant="outline" onClick={() => void refetchQueue()} className="h-7 border-zinc-800 bg-transparent text-zinc-300 hover:bg-zinc-800/40" aria-label="Refresh queue">
-                <RefreshCw className="size-3.5" />
-              </Button>
-            </>
-          }
-        />
-        {!queue ? (
-          <div className="grid place-items-center py-10">
-            <Loader2 className="size-5 animate-spin text-zinc-500" />
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-2 px-4 py-3 sm:grid-cols-4">
-              <QueueStat label="Pending" value={queue.pending} color="text-amber-400" />
-              <QueueStat label="In flight" value={queue.inFlight} color="text-sky-400" />
-              <QueueStat label="Durable" value={queue.durable} color="text-emerald-400" />
-              <QueueStat label="Failed" value={queue.failed} color="text-red-400" />
-            </div>
-
-            {queue.operations.length === 0 ? (
-              <div className="border-t border-zinc-800/60 px-4 py-3 text-center font-mono text-[11px] text-zinc-600">
-                No operations in the queue. Every write is durably mirrored.
-              </div>
-            ) : (
-              <div className="max-h-96 divide-y divide-zinc-800/60 overflow-y-auto scroll-slim border-t border-zinc-800/60">
-                {queue.operations
-                  .filter((op) => op.status !== 'durable')
-                  .slice(0, 50)
-                  .map((op) => (
-                    <div key={op.id} className="flex items-start gap-3 p-3 font-mono text-[11px]">
-                      <div className="mt-0.5 w-16 shrink-0 text-[10px] text-zinc-600">{op.operation}</div>
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-0.5 flex items-center gap-2">
-                          <code className="truncate text-zinc-300">{op.collection}/{op.key || '—'}</code>
-                          <span
-                            className={cn(
-                              'rounded border px-1.5 py-px text-[9px] uppercase',
-                              op.status === 'failed'
-                                ? 'border-red-400/25 bg-red-400/10 text-red-400'
-                                : op.status === 'retrying'
-                                  ? 'border-amber-400/25 bg-amber-400/10 text-amber-400'
-                                  : op.status === 'pending'
-                                    ? 'border-sky-400/25 bg-sky-400/10 text-sky-400'
-                                    : 'border-zinc-700 bg-zinc-800/40 text-zinc-400',
-                            )}
-                          >
-                            {op.status}
-                          </span>
-                          <span className="ml-auto shrink-0 text-[10px] text-zinc-600">
-                            attempt {op.attempts}/{op.maxAttempts}
-                          </span>
-                        </div>
-                        {op.lastError && (
-                          <p className="break-all font-mono text-[10px] text-red-400/80">{op.lastError}</p>
-                        )}
-                        {op.status === 'retrying' && op.nextAttemptAt && (
-                          <p className="text-[10px] text-zinc-500">
-                            next retry in {Math.max(0, Math.ceil((op.nextAttemptAt - Date.now()) / 1000))}s
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            )}
-          </>
         )}
       </div>
     </div>
@@ -314,14 +183,3 @@ function ComponentTile({
   )
 }
 
-function QueueStat({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <div className="panel-sub p-3">
-      <div className="mb-1 flex items-center gap-2">
-        <Clock className={cn('size-3.5', color)} />
-        <span className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</span>
-      </div>
-      <div className={cn('font-mono text-xl font-medium tabular', color)}>{value}</div>
-    </div>
-  )
-}

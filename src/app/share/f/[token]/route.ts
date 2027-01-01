@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { requestContext } from '@/lib/mtproto/context'
 import { withPublicApiHandler } from '@/lib/with-api-handler'
 import { checkShareLinkForOwner, recordShareAccess } from '@/lib/fusion/share'
 import { isFileExpired } from '@/lib/fusion/tools'
@@ -7,15 +8,7 @@ import { findFileById } from '@/lib/data-store'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-/**
- * GET /share/f/[token] — the public share-link endpoint.
- *
- * Flow: token → owner account (the only account whose __share_links__
- * contains it — token is 32-char CSPRNG, so a cross-account probe is
- * computationally infeasible) → validate mode/expiry/password/limits →
- * serve the file bytes (streamed from the cached Telegram URL; the storage
- * reference never leaks).
- */
+/** GET /share/f/[token] — validate the link (mode, expiry, password, limits) and stream the file. */
 export const GET = withPublicApiHandler('share.file', async (req: NextRequest) => {
   const token = decodeURIComponent(req.nextUrl.pathname.split('/').pop() ?? '')
   const password = req.nextUrl.searchParams.get('pw') ?? req.headers.get('x-share-password') ?? undefined
@@ -25,10 +18,13 @@ export const GET = withPublicApiHandler('share.file', async (req: NextRequest) =
   // Resolve the owner: share links are records in the owner's engine; the
   // bearer of the token is not authenticated. We scan every account that
   // this instance has rehydrated — the link record itself carries the owner.
-  const { allUsersSnapshot, findUserByDbId } = await import('@/lib/data-store')
+  const { findUserByDbId } = await import('@/lib/data-store')
   const { FUSION_COLLECTIONS, listRecords } = await import('@/lib/fusion/records')
 
-  for (const owner of allUsersSnapshot()) {
+  // The token's sealed capability made the wrapper load the owner's account;
+  // only that account is ever searched.
+  const account = requestContext.getStore()?.account
+  for (const owner of account ? [{ id: account.userId }] : []) {
     const userRec = findUserByDbId(owner.id)
     if (!userRec) continue
     const auth = { userId: userRec.userId, dbUserId: owner.id, apiKeyId: 'internal', apiKeyName: 'share-resolver', isAdmin: false }

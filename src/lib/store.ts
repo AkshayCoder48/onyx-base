@@ -108,6 +108,8 @@ export const useOnyxBase = create<OnyxBaseState>()(
         }),
       clearSession: () =>
         set((s) => {
+          // revoke this dashboard session server-side (best effort)
+          if (s.apiKey) void fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${s.apiKey}` } }).catch(() => {})
           // Sign out ONLY the active account; other saved accounts remain.
           const accounts = s.accounts.filter((a) => a.userId !== s.user?.userId)
           const next = accounts[accounts.length - 1] ?? null
@@ -159,7 +161,7 @@ export const useOnyxBase = create<OnyxBaseState>()(
     }),
     {
       name: 'cloudkv-session',
-      version: 6,
+      version: 7,
       // Migrations:
       //   v1 → v2: the retired 'email-otp' view moves to Email Automation.
       //   v2 → v3: the SQLite SQL workspace (SQL Editor + Tables tabs) was
@@ -174,6 +176,10 @@ export const useOnyxBase = create<OnyxBaseState>()(
       //            new accounts ring (apiKey + user become ring entries).
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Record<string, unknown>
+        if (version < 7) {
+          // V10: password / Bot-era API keys are gone — sign in with Telegram
+          return { ...state, apiKey: null, user: null, accounts: [], activeView: 'overview' } as never
+        }
         if (version < 2 && state.activeView === 'email-otp') {
           state.activeView = 'email-automation'
         }

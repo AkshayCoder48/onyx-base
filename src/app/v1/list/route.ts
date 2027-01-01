@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { listKeysWithRehydrate } from '@/lib/kv'
@@ -25,7 +26,7 @@ export const runtime = 'nodejs'
  * reports "0 keys" for a collection that has records. Auth failures are
  * structured (503 instead of an unhandled 500).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -55,3 +56,5 @@ export async function GET(req: NextRequest) {
     __pagination: paginationMeta(records.length, pagination, slice.length),
   })
 }
+
+export const GET = withAccount(GET_handler)

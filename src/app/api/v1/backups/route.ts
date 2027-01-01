@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { createBackup, listBackups } from '@/lib/db-features'
@@ -8,7 +9,7 @@ export const maxDuration = 120
 /**
  * GET /api/v1/backups — list the account's snapshot backups (newest first).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
  * Telegram document + register it. Retention: the newest 10 are kept (older
  * documents are quietly deleted). Returns the backup entry + durable flag.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -32,3 +33,6 @@ export async function POST(req: NextRequest) {
     return fail(err instanceof Error ? err.message : 'Backup failed.', 500)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

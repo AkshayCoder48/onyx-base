@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import {
@@ -7,7 +8,6 @@ import {
   flushAccountSync,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
 } from '@/lib/data-store'
 import { listKeysWithRehydrate, setKey, logAction, getKey } from '@/lib/kv'
 import {
@@ -68,7 +68,7 @@ function selectFields(searchParams: URLSearchParams): string[] {
  * RLS: rows are read from the authenticated account's engine only — the
  * engine scopes by user (storage-level USING (auth.uid() = user_id)).
  */
-export async function GET(req: NextRequest, ctx: RouteContext) {
+async function GET_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -109,7 +109,7 @@ export async function GET(req: NextRequest, ctx: RouteContext) {
  * Row `id` (optional) becomes the engine key; auto-generated when omitted.
  * Schema validation runs when the table declares one.
  */
-export async function POST(req: NextRequest, ctx: RouteContext) {
+async function POST_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -174,7 +174,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
  * Requires either `?filter=…` or explicit `?all=1` (guards against wiping a
  * table by accident). Returns the ids removed.
  */
-export async function DELETE(req: NextRequest, ctx: RouteContext) {
+async function DELETE_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -196,7 +196,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
 
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
 
   let deleted = 0
   const ids: string[] = []
@@ -217,7 +217,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
  * Body: the fields to merge ({$set: …} form also accepted). Applies to every
  * row matching the filters (or ALL rows with ?all=1). Returns the count.
  */
-export async function PATCH(req: NextRequest, ctx: RouteContext) {
+async function PATCH_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -275,3 +275,8 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
   await logAction(user, 'set', undefined, `table=${name} rows=${updated} (bulk update)`, 'api')
   return ok({ updated, ids, durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const PATCH = withAccount(PATCH_handler)

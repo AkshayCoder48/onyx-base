@@ -10,7 +10,7 @@
  *
  *   1. works for BOTH public and private files (the signature is the credential),
  *   2. stops working after the expiry, so the user taps "Get link" again,
- *   3. never exposes the Telegram bot token (the URL is on our origin, and we
+ *   3. never exposes the Telegram session (the URL is on our origin, and we
  *      proxy the bytes out of Telegram behind the scenes using a cached
  *      `getFile` URL — see telegram.ts).
  *
@@ -23,7 +23,7 @@
 import crypto from 'crypto'
 
 /**
- * The HMAC secret. We reuse the existing CLOUDKV_SECRET (already used to mint
+ * The HMAC secret. We reuse the existing ONYXBASE_SESSION_SECRET (already used to mint
  * API keys) so operators only configure one secret.
  *
  * SECURITY: No hard-coded fallback — if neither env var is set, token signing
@@ -32,10 +32,10 @@ import crypto from 'crypto'
  * to set the env var. Fail closed.
  */
 function getDownloadSecret(): string {
-  const secret = process.env.CLOUDKV_SECRET || process.env.DOWNLOAD_TOKEN_SECRET || ''
+  const secret = process.env.ONYXBASE_SESSION_SECRET || process.env.DOWNLOAD_TOKEN_SECRET || ''
   if (!secret) {
     throw new Error(
-      'Download-token signing requires CLOUDKV_SECRET (or DOWNLOAD_TOKEN_SECRET) to be set in .env. ' +
+      'Download-token signing requires ONYXBASE_SESSION_SECRET (or DOWNLOAD_TOKEN_SECRET) to be set in .env. ' +
       'Refusing to sign/verify with a hard-coded fallback — that would be a security hole.'
     )
   }

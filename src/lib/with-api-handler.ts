@@ -30,6 +30,7 @@
  *   - log(fields, level) — structured logger with requestId + operation
  */
 
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticate, authorize, authorizeFailResponse, type AuthenticatedUser, type AuthorizeOptions } from '@/lib/auth'
 import { resolveRequestId, withRequestId, logRequest } from '@/lib/request-id'
@@ -65,7 +66,7 @@ export interface WithApiHandlerOptions {
  * authentication, request IDs, structured errors, and consistent response shape.
  */
 export function withApiHandler(opts: WithApiHandlerOptions): (req: NextRequest, params?: unknown) => Promise<Response> {
-  return async (req: NextRequest, _params?: unknown): Promise<Response> => {
+  return withAccount(async (req: NextRequest, _params?: unknown): Promise<Response> => {
     const requestId = resolveRequestId(req.headers)
     const requireAuth = opts.requireAuth !== false
     const requireAdmin = opts.requireAdmin === true
@@ -151,7 +152,7 @@ export function withApiHandler(opts: WithApiHandlerOptions): (req: NextRequest, 
         500,
       )
     }
-  }
+  })
 }
 
 /**

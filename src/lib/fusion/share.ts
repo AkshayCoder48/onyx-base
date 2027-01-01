@@ -9,6 +9,7 @@
  * are recorded (history) for the owner.
  */
 
+import { sealCapability } from '@/lib/mtproto/context'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { AuthenticatedUser } from '@/lib/auth'
 import { FUSION_COLLECTIONS, getRecord, putRecord, listRecords, removeRecord, isPast, rid, SHARE_MAX_DOWNLOADS } from './records'
@@ -40,7 +41,7 @@ function hashPassword(password: string, salt: string): string {
 }
 
 function newToken(): string {
-  return randomBytes(24).toString('base64url')
+  return sealCapability(randomBytes(24).toString('base64url'))
 }
 
 export function shareView(s: ShareLink) {

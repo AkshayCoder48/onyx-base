@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { getKeyWithRehydrate } from '@/lib/kv'
@@ -22,7 +23,7 @@ export const runtime = 'nodejs'
  * 120 chars) is included because it is non-sensitive request metadata; the
  * VALUE is never logged.
  */
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: Promise<{ key: string }> },
 ) {
@@ -74,3 +75,5 @@ export async function GET(
   }
   return done(ok({ value: record.value, type: record.valueType, collection: record.collection, updatedAt: record.updatedAt }))
 }
+
+export const GET = withAccount(GET_handler)

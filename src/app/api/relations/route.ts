@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 
@@ -10,7 +11,7 @@ export const maxDuration = 60
  * the reverse lookup lives at POST /api/relations/query.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeys } = await import('@/lib/kv')
@@ -24,3 +25,5 @@ export async function GET(req: NextRequest) {
     })
   return uok({ relations, count: relations.length })
 }
+
+export const GET = withAccount(GET_handler)

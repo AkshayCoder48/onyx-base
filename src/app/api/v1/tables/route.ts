@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import {
@@ -7,7 +8,6 @@ import {
   flushAccountSync,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
   isSystemCollection,
 } from '@/lib/data-store'
 import { listKeys, logAction } from '@/lib/kv'
@@ -28,7 +28,7 @@ export const runtime = 'nodejs'
  * authenticated account owns, with row counts and whether a schema is
  * declared. Generated from the live engine — no manual registration.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
  * record in the reserved `__tables__` system collection, so the REST/GraphQL
  * generators pick it up automatically on every instance.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
   if (schemaCheck.schema.columns.length > 0) {
     const chatId = resolveChatId(user.dbUserId)
     const botToken = resolveBotToken(user.dbUserId)
-    const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+    const botApiBaseUrl = ''
     upsertRecord(user.dbUserId, user.userId, {
       collection: SYSTEM_TABLES_COLLECTION,
       key: name,
@@ -109,3 +109,6 @@ export async function POST(req: NextRequest) {
 
   return ok({ table: name, existed: created.existed, schema: schemaCheck.schema, durable }, { status: created.existed ? 200 : 201 })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

@@ -13,17 +13,9 @@
  */
 
 import { NextRequest } from 'next/server'
-import {
-  findUserByApiKey,
-  rehydrateFromTelegram,
-  rehydrateAccountFromTelegram,
-  fetchFreshIndex,
-  findAdminKey,
-  isAdminKey,
-  getOrCreateAdminUser,
-  findApiKeyRecord,
-  type ApiKeyScope,
-} from '@/lib/data-store'
+import { findApiKeyRecord, findUserByApiKey, type ApiKeyScope } from '@/lib/data-store'
+import { requestContext } from '@/lib/mtproto/context'
+import { unseal, KEY_PREFIX } from '@/lib/mtproto/seal'
 
 export interface AuthenticatedUser {
   userId: string
@@ -267,237 +259,41 @@ export function authorizeFailResponse(res: Exclude<AuthorizeResult, { ok: true }
 }
 
 /**
- * Resolve a Bearer token to a user. Returns null when the key is missing,
- * malformed, revoked, or unknown. Touches `lastUsedAt` on success.
- *
- * Durability: if the key is not found locally, we make a best-effort attempt
- * to rehydrate the identity manifest from the Telegram pinned message (via
- * getChat) and retry. This is what makes API keys survive a full local-store
- * wipe — the manifest lives in Telegram and is fetched + matched on demand.
+ * Resolve a Bearer token to a user. The token is a sealed Telegram session;
+ * it must also still be listed (not revoked) in the owner's Saved Messages.
+ * Admin status comes ONLY from the phone number of the authenticated Telegram
+ * account, re-evaluated on every request.
  */
-export async function authenticate(
-  authHeader: string | null,
-): Promise<AuthenticatedUser | null> {
-  if (!authHeader) return null
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
-  if (!match) return null
-  const token = match[1].trim()
-
-  // ─── Admin key path: onyxbase_* keys grant admin access ───────────────────
-  // Admin keys map to a virtual admin user (id `admin`, userId `usr_admin`)
-  // so the admin can also use the regular /v1/* and /api/* routes. The
-  // `isAdmin: true` flag lets /api/admin/* routes gate on it.
-  if (isAdminKey(token)) {
-    const adminKey = findAdminKey(token)
-    if (!adminKey) return null
-    const adminUser = getOrCreateAdminUser()
-    return {
-      userId: adminUser.userId,
-      dbUserId: adminUser.id,
-      apiKeyId: adminKey.id,
-      apiKeyName: adminKey.label,
-      isAdmin: true,
-    }
-  }
-
-  // ─── Regular key path: kv_live_* keys ─────────────────────────────────────
-  // Fast path: local lookup.
-  let result = findUserByApiKey(token)
-  if (result) {
-    // Admin grant check: a kv_live_* key can ALSO be in the adminKeys array
-    // (seeded by the BOOTSTRAP_ADMIN_KEY for onyxbase_* keys, OR by the
-    // ADMIN_API_KEYS env var for specific kv_live_* keys). When it is, the
-    // user keeps their normal identity but ALSO gets the admin flag — so
-    // they can use both the regular dashboard AND /api/admin/* routes.
-    const adminGrant = findAdminKey(token)
-    return {
-      userId: result.user.userId,
-      dbUserId: result.user.id,
-      apiKeyId: result.apiKey.id,
-      apiKeyName: result.apiKey.name,
-      isAdmin: Boolean(adminGrant),
-    }
-  }
-
-  // Slow path: the key isn't in the local store. Try to fetch the account
-  // manifests from Telegram and rehydrate, then retry.
-  //
-  // V4 strategy (preferred): fetch the tiny pinned account index, then fetch
-  // each account's manifest in turn until the key is found. This avoids
-  // downloading the entire world's data when only one account is needed —
-  // critical as the platform grows.
-  //
-  // V3 fallback: if no V4 index is pinned (e.g. migration hasn't run yet),
-  // fall back to the legacy full-state rehydrate (one big document).
-  //
-  // CRITICAL: this used to silently swallow ALL errors as a 401 "Unauthorized"
-  // — which meant a network failure during rehydrate was indistinguishable
-  // from an invalid API key for the user. That violates the "never hide an
-  // error" principle. Now: if the rehydrate throws (network / Telegram API
-  // failure), we re-throw so the API handler wrapper can return 503 with a
-  // clear "durable backend temporarily unreachable" message. The user sees
-  // the actual cause instead of a misleading "Unauthorized".
-  let rehydrateError: Error | null = null
-  try {
-    const idx = await fetchFreshIndex()
-    if (idx) {
-      // V4: iterate accounts, fetch each manifest, retry the key lookup after each.
-      // (rehydrateAccountFromTelegram reuses THIS index — the duplicate
-      // getChat + index-doc download per cold request was pure redundancy.)
-      let searchedAny = false
-      for (const entry of Object.values(idx.accounts)) {
-        const r = await rehydrateAccountFromTelegram(entry.userId, idx)
-        if (r.attempted && !r.error) searchedAny = true
-        result = findUserByApiKey(token)
-        if (result) {
-          // Apply the same admin-grant check as the fast path.
-          const adminGrant = findAdminKey(token)
-          return {
-            userId: result.user.userId,
-            dbUserId: result.user.id,
-            apiKeyId: result.apiKey.id,
-            apiKeyName: result.apiKey.name,
-            isAdmin: Boolean(adminGrant),
-          }
-        }
-      }
-      // Honest auth: if EVERY manifest download failed (Telegram flood),
-      // we searched NOTHING — that is a 503 (backend unreachable), never
-      // a 401 (which would blame the user's valid key). 401 is only for
-      // "searched and absent".
-      if (!searchedAny && Object.keys(idx.accounts).length > 0) {
-        throw new Error('all account manifest downloads failed (Telegram flood/unreachable)')
-      }
-    } else {
-      // V3 fallback: pull the whole-world document.
-      const rehydrated = await rehydrateFromTelegram()
-      // CRITICAL: ALWAYS retry the key lookup after a rehydrate attempt, even
-      // if `rehydrated.usersRestored === 0`. Why? Because the cold-boot
-      // setImmediate rehydrate (in data-store.ts) may have already restored
-      // the user milliseconds ago, OR a previous request's rehydrate-on-miss
-      // did. In both cases the manifest is "already in sync" so this call
-      // reports 0 new entries — but the user IS now in `store.users`. Skipping
-      // the lookup here meant `authenticate()` returned null even though the
-      // user was valid → the dashboard returned "Unauthorized" despite a
-      // working session. This was the actual root cause of the user's
-      // "still unauthorised after a bit time" bug.
-      if (rehydrated.attempted) {
-        result = findUserByApiKey(token)
-        if (result) {
-          // Apply the same admin-grant check as the fast path.
-          const adminGrant = findAdminKey(token)
-          return {
-            userId: result.user.userId,
-            dbUserId: result.user.id,
-            apiKeyId: result.apiKey.id,
-            apiKeyName: result.apiKey.name,
-            isAdmin: Boolean(adminGrant),
-          }
-        }
-      }
-    }
-  } catch (err) {
-    rehydrateError = err instanceof Error ? err : new Error(String(err))
-    console.error('[auth] rehydrate-on-miss failed:', err)
-  }
-
-  // If the rehydrate path itself failed (network / Telegram API error), do
-  // NOT silently classify this as a 401. Throw so the withApiHandler wrapper
-  // catches it and returns a 503 with a clear message. Old routes that don't
-  // use the wrapper will propagate this as a 500 — still better than a
-  // misleading 401 "Unauthorized" that confuses the user into thinking their
-  // own session is invalid.
-  if (rehydrateError) {
-    throw new RehydrateFailedError(
-      `Could not reach the durable backend to verify your session: ${rehydrateError.message}. This is a temporary issue — your session is still valid; please retry.`,
-      { cause: rehydrateError },
-    )
-  }
-
-  return null
-}
-
-/**
- * Thrown by `authenticate()` when the Telegram rehydrate-on-miss path fails
- * for a non-auth reason (network, Telegram API outage). The withApiHandler
- * wrapper catches this and returns a 503 with the message — NOT a 401.
- *
- * The old behavior was to silently swallow the error and return null, which
- * caused every route handler to emit `fail('Unauthorized.', 401)`. That
- * misled users into thinking their session was invalid when in fact the
- * durable backend was just temporarily unreachable.
- */
-export class RehydrateFailedError extends Error {
-  constructor(message: string, opts?: { cause?: unknown }) {
-    super(message)
-    this.name = 'RehydrateFailedError'
-    if (opts?.cause !== undefined) {
-      // `cause` is supported in Node 16.9+ / modern V8.
-      ;(this as unknown as { cause: unknown }).cause = opts.cause
-    }
+export async function authenticate(authHeader: string | null): Promise<AuthenticatedUser | null> {
+  const token = /^Bearer\s+(.+)$/i.exec((authHeader || '').trim())?.[1]?.trim()
+  if (!token || !token.startsWith(KEY_PREFIX)) return null
+  const sealed = unseal(token, 'k')
+  const ctx = requestContext.getStore()
+  if (!sealed || !ctx || sealed.uid !== ctx.account.uid) return null
+  const result = findUserByApiKey(token)
+  if (!result || result.user.id !== ctx.account.userId) return null
+  return {
+    userId: result.user.userId,
+    dbUserId: result.user.id,
+    apiKeyId: result.apiKey.id,
+    apiKeyName: result.apiKey.name,
+    isAdmin: ctx.isAdmin,
   }
 }
 
-/**
- * Authenticate AND catch the failure modes raw routes used to let escape:
- *
- *   - `authenticate()` THROWS RehydrateFailedError when the durable Telegram
- *     backend is temporarily unreachable (cold instance + Telegram outage or
- *     throttling). Raw `/v1/*` routes call it directly with no try/catch, so
- *     the throw escaped as an opaque unhandled HTTP 500 — clients saw a
- *     meaningless "KV read failed (HTTP 500)". This wrapper converts it into
- *     a structured 503 with code `auth_backend_unavailable` (matching
- *     withApiHandler's behavior) so clients can retry with backoff.
- *   - A genuinely invalid/missing key → structured 401 (code `unauthenticated`).
- *
- * Usage:
- *   const auth = await authenticateOrRespond(req.headers.get('authorization'))
- *   if ('errorResponse' in auth) return auth.errorResponse
- *   const user = auth.user
- */
 export async function authenticateOrRespond(
   authHeader: string | null,
 ): Promise<{ user: AuthenticatedUser } | { errorResponse: Response }> {
-  let user: AuthenticatedUser | null
-  try {
-    user = await authenticate(authHeader)
-  } catch {
-    return {
-      errorResponse: Response.json(
-        {
-          ok: false,
-          error:
-            'Could not validate your session because the durable backend is temporarily unreachable. Please try again in a moment.',
-          code: 'auth_backend_unavailable',
-        },
-        { status: 503 },
-      ),
-    }
-  }
-  if (!user) {
-    return {
-      errorResponse: Response.json(
-        { ok: false, error: 'Unauthorized — invalid or missing API key.', code: 'unauthenticated' },
-        { status: 401 },
-      ),
-    }
-  }
-  return { user }
-}
-
-/**
- * Authenticate AND require admin privileges. Returns null if the key is
- * missing, not an admin key, or revoked. Used by all /api/admin/* routes.
- */
-export async function authenticateAdmin(
-  authHeader: string | null,
-): Promise<AuthenticatedUser | null> {
   const user = await authenticate(authHeader)
-  if (!user || !user.isAdmin) return null
-  return user
+  if (user) return { user }
+  return { errorResponse: fail('Unauthorized. Sign in with Telegram or send a valid API key.', 401, { code: 'unauthenticated' }) }
 }
 
-/** Detect the JSON-ish type of a value for storage + display. */
+export async function authenticateAdmin(authHeader: string | null): Promise<AuthenticatedUser | null> {
+  const user = await authenticate(authHeader)
+  return user?.isAdmin ? user : null
+}
+
 export function detectValueType(value: unknown): string {
   if (Array.isArray(value)) return 'array'
   if (value === null) return 'null'

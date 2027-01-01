@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { mgetKeys } from '@/lib/kv'
@@ -23,7 +24,7 @@ export const runtime = 'nodejs'
  */
 const MGET_MAX_KEYS = 100
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
   const p = perfStart()
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
  * GET /v1/mget?keys=k1,k2,k3&collection=default — convenience variant for
  * simple clients (comma-separated keys). Same semantics as POST.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
   const p = perfStart()
@@ -157,3 +158,6 @@ export async function GET(req: NextRequest) {
     return done(fail(`mget failed: ${msg}`, 500))
   }
 }
+
+export const POST = withAccount(POST_handler)
+export const GET = withAccount(GET_handler)

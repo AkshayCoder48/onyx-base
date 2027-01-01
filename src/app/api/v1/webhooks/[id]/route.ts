@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { updateWebhook, deleteWebhook, fireWebhook } from '@/lib/db-features'
@@ -10,7 +11,7 @@ type Ctx = { params: Promise<{ id: string }> }
 /**
  * PATCH /api/v1/webhooks/[id] — edit { url?, events?, active? }.
  */
-export async function PATCH(req: NextRequest, { params }: Ctx) {
+async function PATCH_handler(req: NextRequest, { params }: Ctx) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -29,7 +30,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 /**
  * DELETE /api/v1/webhooks/[id] — remove the webhook.
  */
-export async function DELETE(req: NextRequest, { params }: Ctx) {
+async function DELETE_handler(req: NextRequest, { params }: Ctx) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -44,7 +45,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
  * Returns immediately; check the delivery log for the outcome
  * (GET /api/v1/webhooks?deliveries=1).
  */
-export async function POST(req: NextRequest, { params }: Ctx) {
+async function POST_handler(req: NextRequest, { params }: Ctx) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -54,3 +55,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   fireWebhook(user, 'webhook.test', { id, note: 'manual test', at: new Date().toISOString() })
   return ok({ fired: true, id, event: 'webhook.test', note: 'Delivery runs in the background — check /api/v1/webhooks?deliveries=1.' })
 }
+
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const POST = withAccount(POST_handler)

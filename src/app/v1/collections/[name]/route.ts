@@ -1,8 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { deleteCollection, resolveChatId, awaitDurabilityGate, maybeRehydrateAccount } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -20,7 +20,7 @@ export const maxDuration = 60
  *
  * Auth: `Authorization: Bearer kv_live_…`
  */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ name: string }> },
 ) {
@@ -42,15 +42,8 @@ export async function DELETE(
 
   const durable = await awaitDurabilityGate(user.userId, `collection.delete:${name}`)
   await logAction(user, 'collection.delete', undefined, `name=${name}`, 'api')
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'collection.delete',
-      detail: `name=${name} (${removed} records)`,
-      source: 'api',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    chatId,
-  )
+  
   return ok({ deleted: true, removed, durable })
 }
+
+export const DELETE = withAccount(DELETE_handler)

@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { deleteKey, getKeyWithRehydrate } from '@/lib/kv'
-import { lastThrottleInfo } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -20,7 +21,7 @@ export const maxDuration = 60
  * ANOTHER serverless instance reads correctly here. The route previously
  * exported only DELETE — every GET was a 405 Method Not Allowed.
  */
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: Promise<{ key: string }> },
 ) {
@@ -39,7 +40,7 @@ export async function GET(
 /**
  * DELETE /api/dashboard/records/[key]?collection=default
  */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ key: string }> },
 ) {
@@ -53,3 +54,6 @@ export async function DELETE(
   if (!result.removed) return fail('Record not found.', 404)
   return ok({ deleted: true, durable: result.durable, ...(result.durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

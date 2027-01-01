@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listCollections } from '@/lib/data-store'
@@ -12,7 +13,7 @@ type RouteContext = { params: Promise<{ name: string; id: string }> }
 /**
  * GET /api/v1/tables/:name/rows/:id — one row (auto-generated).
  */
-export async function GET(req: NextRequest, ctx: RouteContext) {
+async function GET_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest, ctx: RouteContext) {
  * PUT /api/v1/tables/:name/rows/:id — full-row upsert (create or replace).
  * Body: the row's fields (id in the body must match the URL id or be absent).
  */
-export async function PUT(req: NextRequest, ctx: RouteContext) {
+async function PUT_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -61,7 +62,7 @@ export async function PUT(req: NextRequest, ctx: RouteContext) {
 /**
  * PATCH /api/v1/tables/:name/rows/:id — partial update (fields merged).
  */
-export async function PATCH(req: NextRequest, ctx: RouteContext) {
+async function PATCH_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -91,7 +92,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
 /**
  * DELETE /api/v1/tables/:name/rows/:id — delete one row.
  */
-export async function DELETE(req: NextRequest, ctx: RouteContext) {
+async function DELETE_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -104,3 +105,8 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
   if (!res.removed) return fail(`Row "${id}" does not exist in table "${name}".`, 404)
   return ok({ deleted: true, id, durable: res.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

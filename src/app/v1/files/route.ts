@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, getPublicOrigin } from '@/lib/auth'
 import {
@@ -5,12 +6,11 @@ import {
   uploadFile,
   fileView,
   MAX_FILE_SIZE,
-  resolveBotApiBaseUrl,
   awaitDurabilityGate,
 } from '@/lib/data-store'
 import { convergeAccountView } from '@/lib/kv'
 import { logAction } from '@/lib/kv'
-import { effectiveUploadLimitBytes } from '@/lib/telegram'
+import { effectiveUploadLimitBytes } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -22,7 +22,7 @@ export const maxDuration = 300
  * Lists all stored files. Returns the permanent `/f/<fileId>` download URL for
  * each — that link works without auth (unless the file was marked private).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
   }
   const views = files.map((f) => fileView(f, getPublicOrigin(req)))
   const maxFileUploadBytes = Math.max(
-    effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+    effectiveUploadLimitBytes(),
     Number.MAX_SAFE_INTEGER,
   )
   return ok({ files: views, maxFileSize: MAX_FILE_SIZE, maxFileUploadBytes })
@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
  *
  * Optional form fields: `label`, `public` ("true"|"false"), `bucket`.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -128,8 +128,11 @@ export async function POST(req: NextRequest) {
     metadataPending: !durable,
     maxFileSize: MAX_FILE_SIZE,
     maxFileUploadBytes: Math.max(
-      effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+      effectiveUploadLimitBytes(),
       Number.MAX_SAFE_INTEGER,
     ),
   })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

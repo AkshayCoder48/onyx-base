@@ -1,13 +1,17 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { handleUploadChunk } from '@/lib/chunked-upload-handlers'
 
 export const runtime = 'nodejs'
 export const maxDuration = 120
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   return handleUploadChunk(req)
 }
 
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   return handleUploadChunk(req)
 }
+
+export const POST = withAccount(POST_handler)
+export const PUT = withAccount(PUT_handler)

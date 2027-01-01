@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { getStats } from '@/lib/data-store'
@@ -12,7 +13,7 @@ export const runtime = 'nodejs'
  *
  * Auth: `Authorization: Bearer kv_live_…`
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -22,3 +23,5 @@ export async function GET(req: NextRequest) {
 
   return ok({ user: user.userId, stats: getStats(user.dbUserId) })
 }
+
+export const GET = withAccount(GET_handler)

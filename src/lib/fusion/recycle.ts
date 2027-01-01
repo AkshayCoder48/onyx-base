@@ -21,8 +21,8 @@ import {
   RECYCLE_RETENTION_DAYS,
   rid,
 } from './records'
-import { deleteRecord, findRecordAsync, listFileRecords, findFileById, uploadFile, createFileRecord, deleteFileRecord, resolveChatId, resolveBotToken, resolveBotApiBaseUrl } from '@/lib/data-store'
-import { deleteTelegramMessageQuiet } from '@/lib/telegram'
+import { deleteRecord, findRecordAsync, listFileRecords, findFileById, uploadFile, createFileRecord, deleteFileRecord, resolveChatId, resolveBotToken } from '@/lib/data-store'
+import { deleteTelegramMessageQuiet } from '@/lib/mtproto/files'
 
 export interface RecycleItem {
   id: string
@@ -208,8 +208,8 @@ export async function purgeRecycleItem(
     if (payload.telegramMessageId) {
       const chatId = resolveChatId(user.dbUserId)
       const botToken = resolveBotToken(user.dbUserId)
-      const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
-      void deleteTelegramMessageQuiet(payload.telegramMessageId, chatId, botToken, botApiBaseUrl)
+      const botApiBaseUrl = ''
+      void deleteTelegramMessageQuiet(payload.telegramMessageId)
     }
   }
   removeRecord(user, FUSION_COLLECTIONS.recycle, id)

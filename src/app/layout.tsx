@@ -23,7 +23,7 @@ const spaceGrotesk = Space_Grotesk({
 export const metadata: Metadata = {
   title: "Onyx Base — Telegram-backed key-value & file storage for developers",
   description:
-    "A lightweight Supabase/Firebase-style platform. No database setup — only a Bot Token + Chat ID. Store key-values AND files up to 2 GB each, unlimited & free. CLI, REST API, and a real-time web dashboard.",
+    "Key-value records and files stored in your own Telegram Saved Messages. Sign in with Telegram. CLI, REST API and dashboard.",
   keywords: ["Onyx Base", "key-value", "file storage", "Telegram", "developer platform", "REST API", "CLI"],
   authors: [{ name: "Onyx Base" }],
   icons: {

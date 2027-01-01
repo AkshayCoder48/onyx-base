@@ -1,8 +1,9 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listCollections, createCollectionName, resolveChatId, awaitDurabilityGate, isSystemCollection } from '@/lib/data-store'
 import { convergeAccountView, logAction } from '@/lib/kv'
-import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
@@ -21,7 +22,7 @@ export const maxDuration = 60
  *
  * Auth: `Authorization: Bearer kv_live_…`
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const start = Date.now()
   const p = perfStart()
   const done = (res: Response): Response => {
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
   }))
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const start = Date.now()
   const p = perfStart()
   const done = (res: Response): Response => {
@@ -109,15 +110,9 @@ export async function POST(req: NextRequest) {
   const durable = result.existed ? true : await awaitDurabilityGate(user.userId, `collection.create:${name}`)
   p.end('op')
   await logAction(user, 'collection.create', undefined, `name=${name}`, 'api')
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'collection.create',
-      detail: `name=${name}`,
-      source: 'api',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    resolveChatId(user.dbUserId),
-  )
+  
   return done(ok({ collection: { id: name, name }, existed: result.existed, durable, ...(durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) }))
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

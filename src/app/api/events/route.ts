@@ -1,3 +1,6 @@
+import { currentContext } from '@/lib/mtproto/context'
+import type { Account } from '@/lib/account'
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -17,14 +20,14 @@ export const maxDuration = 60
  * Optional: ?collection= filters change events to one collection
  * (client-side refetch hint only — the rev itself is account-wide).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const collection = req.nextUrl.searchParams.get('collection')
 
-  const { fetchAccountIndex } = await import('@/lib/telegram')
-  const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh: false }).catch(() => null)
-  const startRev = idx?.accounts?.[cred.cred.user.userId]?.messageId ?? 0
+  const kv = (currentContext().account as Account).kv
+  await kv.ensure().catch(() => {})
+  const startRev = kv.revision
   const userId = cred.cred.user.userId
 
   const encoder = new TextEncoder()
@@ -55,8 +58,8 @@ export async function GET(req: NextRequest) {
       const ticker = setInterval(async () => {
         if (closed) return
         try {
-          const i = await fetchAccountIndex(undefined, undefined, undefined, { fresh: false }).catch(() => null)
-          const rev = i?.accounts?.[userId]?.messageId ?? 0
+          await kv.ensure().catch(() => {})
+          const rev = kv.revision
           if (rev !== lastRev) {
             lastRev = rev
             send('change', { rev, at: new Date().toISOString(), note: 'Something in the account changed — refetch your queries.' })
@@ -75,3 +78,5 @@ export async function GET(req: NextRequest) {
     },
   })
 }
+
+export const GET = withAccount(GET_handler)

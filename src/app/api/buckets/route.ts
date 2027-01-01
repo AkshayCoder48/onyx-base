@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -12,7 +13,7 @@ export const maxDuration = 60
  * Per-bucket GET/PATCH/DELETE live at /api/buckets/{name}.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const buckets = await import('@/lib/buckets')
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -43,3 +44,6 @@ export async function POST(req: NextRequest) {
   if (!r.ok) return uerr('VALIDATION_ERROR', r.error, 400)
   return uok({ bucket: r.bucket, existed: r.existed, durable: r.durable }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

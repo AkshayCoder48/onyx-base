@@ -1,24 +1,20 @@
 import { NextRequest } from 'next/server'
-import { authenticateAdmin, ok, fail } from '@/lib/auth'
-import { adminGetUserDetail } from '@/lib/data-store'
+import { withAccount } from '@/lib/account'
+import { authenticateAdmin, fail, ok } from '@/lib/auth'
+import { getUser, saveUser } from '@/lib/registry'
 
 export const runtime = 'nodejs'
 
-/**
- * GET /api/admin/users/[id]
- * Auth: Bearer onyxbase_...
- *
- * Returns a single user's FULL data: collections, records, files, api keys,
- * and telegram config. This is what the admin sees when they tap a user.
- */
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const user = await authenticateAdmin(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized. Admin key required.', 401)
+/** PATCH { suspended: boolean } */
+export const PATCH = withAccount(async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
+  const admin = await authenticateAdmin(req.headers.get('authorization'))
+  if (!admin) return fail('Administrator access required.', 403)
   const { id } = await params
-  const detail = adminGetUserDetail(id)
-  if (!detail) return fail('User not found.', 404)
-  return ok(detail)
-}
+  const body = await req.json().catch(() => null)
+  if (typeof body?.suspended !== 'boolean') return fail('Body must be { "suspended": boolean }.')
+  if (`usr_${id}` === admin.userId) return fail('You cannot suspend yourself.')
+  const user = await getUser(id)
+  if (!user) return fail('User not found.', 404)
+  await saveUser({ ...user, suspended: body.suspended })
+  return ok({ user: { ...user, suspended: body.suspended } })
+})

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -40,7 +41,7 @@ async function writeOrigins(user: import('@/lib/auth').AuthenticatedUser, origin
   return { durable: r.durable }
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const origins = await readOrigins(cred.cred.user)
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
   })
 }
 
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -66,7 +67,7 @@ export async function PUT(req: NextRequest) {
   return uok({ origins, count: origins.length, ...w })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
   return uok({ added: origin, origins, count: origins.length, ...w }, 201)
 }
 
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const origin = req.nextUrl.searchParams.get('origin') ?? ''
@@ -94,3 +95,8 @@ export async function DELETE(req: NextRequest) {
   if (w instanceof Response) return w
   return uok({ removed: origin, origins: kept, count: kept.length, ...w })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

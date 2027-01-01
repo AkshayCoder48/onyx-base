@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -16,7 +17,7 @@ export const maxDuration = 60
 import * as spacesRoute from '../spaces/route'
 import { uok } from '@/lib/unified-api'
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const res = await spacesRoute.GET(req)
   const body = await res.json().catch(() => null) as { success?: boolean; data?: { spaces?: Array<Record<string, unknown>> } } | null
   if (!body?.success) return res
@@ -28,9 +29,12 @@ export async function GET(req: NextRequest) {
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const res = await spacesRoute.POST(req)
   const body = await res.json().catch(() => null) as { success?: boolean; data?: Record<string, unknown> } | null
   if (!body?.success) return res
   return uok({ namespace: body.data }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

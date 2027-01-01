@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -45,7 +46,7 @@ async function forward(req: NextRequest, target: string): Promise<Response> {
   return uerr('VALIDATION_ERROR', 'Unsupported namespace delegation.', 400)
 }
 
-export async function GET(req: NextRequest, ctx: Ctx) {
+async function GET_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -75,7 +76,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   return uerr('VALIDATION_ERROR', 'Path: /api/namespaces/{name} or /api/namespaces/{name}/transfer.', 400)
 }
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POST_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -109,7 +110,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   return uerr('VALIDATION_ERROR', 'Path: POST /api/namespaces (create) or /api/namespaces/{name}/transfer.', 400)
 }
 
-export async function DELETE(req: NextRequest, ctx: Ctx) {
+async function DELETE_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length !== 1) return uerr('VALIDATION_ERROR', 'Path: /api/namespaces/{name}.', 400)
   const cred = await resolveCredential(req, 'delete')
@@ -124,3 +125,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     recordsDeleted: body.data?.recordsDeleted ?? 0,
   })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

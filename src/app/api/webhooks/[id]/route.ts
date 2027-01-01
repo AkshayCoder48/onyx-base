@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** GET /api/webhooks/{id} — one webhook + its deliveries. */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** PATCH /api/webhooks/{id} — update { url?, events?, active? } or rotate the secret { rotate: true } (secret returned once). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function PATCH_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -34,7 +35,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** POST /api/webhooks/{id} — fire a test delivery (webhook.test event). */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function POST_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** DELETE /api/webhooks/{id} — remove the webhook. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -55,3 +56,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!removed) return uerr('WEBHOOK_NOT_FOUND', `Webhook "${id}" not found.`, 404)
   return uok({ deleted: true, id })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

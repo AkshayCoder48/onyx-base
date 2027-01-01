@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import {
   uok, uerr, resolveCredential, checkCollectionAllowed,
@@ -85,7 +86,7 @@ const POST_RAW = async (req: NextRequest) => {
  * GET /api/keys?collection=&prefix=&limit=&offset= — list keys with views.
  *   `prefix=` filters key names; limit capped at 500; returns { items, count }.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -131,7 +132,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** DELETE /api/keys?collection=&key= — delete via query (alternative to /api/keys/{key}). */
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -176,4 +177,8 @@ async function wrapWithErrors(req: NextRequest, fn: (r: NextRequest) => Promise<
   return res
 }
 
-export async function POST(req: NextRequest) { return wrapWithErrors(req, POST_RAW) }
+async function POST_handler(req: NextRequest) { return wrapWithErrors(req, POST_RAW) }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const POST = withAccount(POST_handler)

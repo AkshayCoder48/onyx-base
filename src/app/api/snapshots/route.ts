@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -13,7 +14,7 @@ export const maxDuration = 60
 
 const SNAP_COLLECTION = 'snapshots'
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeys } = await import('@/lib/kv')
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
   return uok({ snapshots: snaps, count: snaps.length })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -57,3 +58,6 @@ export async function POST(req: NextRequest) {
   const r = await setKey(cred.cred.user, { key: `snap:${snapId}`, collection: SNAP_COLLECTION, json: doc, tags: ['snapshot'] })
   return uok({ snapshot: { id: snapId, label: doc.label, createdAt: doc.createdAt, collections: Object.keys(collections).length, documents }, durable: r.durable }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

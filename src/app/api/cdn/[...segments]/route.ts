@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -35,7 +36,7 @@ const cacheHeadersFor = (f: { isPublic: boolean }) =>
     ? { 'Cache-Control': 'public, max-age=86400', Vary: 'Accept-Encoding' }
     : { 'Cache-Control': 'private, no-store' }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [fileId, action] = segments ?? []
   if (!fileId) return uerr('VALIDATION_ERROR', 'File id required (list → GET /api/cdn).', 400)
@@ -88,3 +89,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ segm
     cacheHeaders: cacheHeadersFor(file),
   })
 }
+
+export const GET = withAccount(GET_handler)

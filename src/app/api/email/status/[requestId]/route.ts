@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { findEmailRequest } from '@/lib/email-request-log'
@@ -16,7 +17,7 @@ export const runtime = 'nodejs'
  * tenant-scoped: user A cannot probe user B's request IDs) or older than the
  * 7-day retention window.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -51,3 +52,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ requ
     ...(entry.errorCode ? { error_code: entry.errorCode } : {}),
   })
 }
+
+export const GET = withAccount(GET_handler)

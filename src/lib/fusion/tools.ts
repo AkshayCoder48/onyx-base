@@ -262,20 +262,14 @@ export async function sweepDuplicates(
   user: AuthenticatedUser,
   opts?: { bucket?: string },
 ): Promise<SweepResult> {
-  const { getCachedFileDownloadUrl } = await import('@/lib/telegram')
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
   const files = listFileRecords(user.dbUserId).filter((f) => !opts?.bucket || f.bucket === opts.bucket)
   const byHash = new Map<string, Array<{ fileId: string; fileName: string; size: number; bucket: string | null; telegramFileId: string }>>()
   for (const f of files) {
     // Download the bytes for hashing (cached URL — one RTT per file).
-    const botToken = resolveFileBotToken(f)
-    const botApiBaseUrl = resolveFileBotApiBaseUrl(f)
-    const dl = await getCachedFileDownloadUrl(f.telegramFileId, botToken, botApiBaseUrl)
-    if (!dl) continue
     try {
-      const res = await fetch(dl.url)
-      if (!res.ok) continue
-      const buf = Buffer.from(await res.arrayBuffer())
+      const buf = await downloadFileRecordBytes(f)
+      if (!buf) continue
       const sha = createHash('sha256').update(buf).digest('hex')
       let arr = byHash.get(sha)
       if (!arr) {
@@ -454,11 +448,8 @@ export async function alchemyTransform(
   const { uploadFile } = await import('@/lib/data-store')
   const file = findFileById(user.dbUserId, fileId)
   if (!file) return { ok: false, error: 'File not found.' }
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl, resolveFileChatId } = await import('@/lib/data-store')
-  const { downloadDocumentBytes } = await import('@/lib/telegram')
-  const botToken = resolveFileBotToken(file)
-  const botApiBaseUrl = resolveFileBotApiBaseUrl(file)
-  const bytes = await downloadDocumentBytes(file.telegramFileId, botToken, botApiBaseUrl)
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
+  const bytes = await downloadFileRecordBytes(file)
   if (bytes === null) return { ok: false, error: 'The stored bytes could not be read from storage.' }
 
   let outBytes: Buffer
@@ -524,15 +515,14 @@ export async function inspectFile(
   fileId: string,
   opts?: { maxBytes?: number },
 ) {
-  const { resolveFileBotToken, resolveFileBotApiBaseUrl } = await import('@/lib/data-store')
-  const { downloadDocumentBytes } = await import('@/lib/telegram')
+  const { downloadFileRecordBytes } = await import('@/lib/file-stream')
   const file = findFileById(user.dbUserId, fileId)
   if (!file) return { error: 'File not found.' }
   const cap = opts?.maxBytes ?? 512 * 1024
   if (file.size > 4 * 1024 * 1024) {
     return { error: `File is ${(file.size / 1024 / 1024).toFixed(1)} MB — Inspector reads are capped at 4 MB (use Lens download for the full file).` }
   }
-  const bytes = await downloadDocumentBytes(file.telegramFileId, resolveFileBotToken(file), resolveFileBotApiBaseUrl(file))
+  const bytes = await downloadFileRecordBytes(file)
   if (bytes === null) return { error: 'The stored bytes could not be read from storage.' }
   const slice = bytes.subarray(0, cap)
   const text = slice.toString('utf-8')

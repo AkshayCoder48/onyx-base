@@ -13,18 +13,15 @@ import {
   verifyStagedChunks,
   deleteStagedChunks,
   type ChunkRef,
-  type BotTarget,
 } from '@/lib/chunked-upload'
 import {
   awaitDurabilityGate,
   createFileRecord,
   fileView,
-  getTelegramConfig,
-  resolveStorageMode,
   type FilePartRef,
 } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
-import { getFileDownloadUrl, sendDocumentFile } from '@/lib/telegram'
+import { sendDocumentFile, statDocument } from '@/lib/mtproto/files'
 
 type AuthResult =
   | { ok: true; user: import('@/lib/auth').AuthenticatedUser }
@@ -44,57 +41,7 @@ async function resolveUploadAuth(req: NextRequest, scope: 'files' | 'write' | 'r
   return { ok: true, user: cred.cred.user }
 }
 
-function resolveUserBotTarget(dbUserId: string): {
-  storageMode: 'server' | 'custom'
-  chatId: string
-  botToken: string
-  botApiBaseUrl: string
-} | { error: string } {
-  const storageMode = resolveStorageMode(dbUserId)
-  if (storageMode === 'custom') {
-    const custom = getTelegramConfig(dbUserId)
-    const chatId = custom?.chatId?.trim() || ''
-    const botToken = custom?.botToken?.trim() || ''
-    const botApiBaseUrl = custom?.botApiBaseUrl?.trim() || ''
-    if (!chatId || !botToken) {
-      return {
-        error: 'Custom Telegram configuration is incomplete — set BOTH a Chat ID and Bot Token in Settings.',
-      }
-    }
-    return { storageMode, chatId, botToken, botApiBaseUrl }
-  }
-  const chatId = process.env.TELEGRAM_CHAT_ID || ''
-  const botToken = process.env.TELEGRAM_BOT_TOKEN || ''
-  const botApiBaseUrl = process.env.TELEGRAM_BOT_API_URL || ''
-  if (!chatId || !botToken) {
-    return {
-      error: 'Telegram storage is not configured on this server.',
-    }
-  }
-  return { storageMode, chatId, botToken, botApiBaseUrl }
-}
 
-function botTargetForRef(dbUserId: string, ref: Pick<ChunkRef, 'storageMode' | 'botApiBaseUrl'>): { chatId: string; bot: BotTarget } {
-  if (ref.storageMode === 'custom') {
-    const custom = getTelegramConfig(dbUserId)
-    if (custom?.chatId?.trim() && custom?.botToken?.trim()) {
-      return {
-        chatId: custom.chatId.trim(),
-        bot: {
-          botToken: custom.botToken.trim(),
-          botApiBaseUrl: ref.botApiBaseUrl?.trim() || custom.botApiBaseUrl?.trim() || '',
-        },
-      }
-    }
-  }
-  return {
-    chatId: process.env.TELEGRAM_CHAT_ID || '',
-    bot: {
-      botToken: process.env.TELEGRAM_BOT_TOKEN || '',
-      botApiBaseUrl: ref.botApiBaseUrl?.trim() || process.env.TELEGRAM_BOT_API_URL || '',
-    },
-  }
-}
 
 export async function handleUploadInit(req: NextRequest) {
   const auth = await resolveUploadAuth(req, 'write')
@@ -113,10 +60,6 @@ export async function handleUploadInit(req: NextRequest) {
   const bucket = typeof body.bucket === 'string' && body.bucket.trim() ? body.bucket.trim().toLowerCase() : null
   const chunkSize = body.chunkSize !== undefined ? Number(body.chunkSize) : undefined
 
-  const target = resolveUserBotTarget(user.dbUserId)
-  if ('error' in target) {
-    return uerr('STORAGE_UNAVAILABLE', target.error, 503)
-  }
 
   let bucketAccess: 'public' | 'private' | null = null
   if (bucket) {
@@ -145,9 +88,9 @@ export async function handleUploadInit(req: NextRequest) {
     success: true,
     ...plan,
     bucket,
-    storageMode: target.storageMode,
+    storageMode: 'server' as const,
     maxUploadBytes: Number.MAX_SAFE_INTEGER,
-    data: { ...plan, bucket, storageMode: target.storageMode, maxUploadBytes: Number.MAX_SAFE_INTEGER },
+    data: { ...plan, bucket, storageMode: 'server' as const, maxUploadBytes: Number.MAX_SAFE_INTEGER },
   })
 }
 
@@ -174,10 +117,6 @@ export async function handleUploadChunk(req: NextRequest) {
     return uerr('VALIDATION_ERROR', 'Invalid or missing chunk `index`.', 400)
   }
 
-  const target = resolveUserBotTarget(user.dbUserId)
-  if ('error' in target) {
-    return uerr('STORAGE_UNAVAILABLE', target.error, 503)
-  }
 
   const buf = Buffer.from(await req.arrayBuffer())
   if (buf.byteLength === 0) {
@@ -225,9 +164,6 @@ export async function handleUploadChunk(req: NextRequest) {
       mimeType: 'application/octet-stream',
       caption,
     },
-    target.chatId,
-    target.botToken,
-    target.botApiBaseUrl,
   )
   if (!sent.ok && /429|too many requests|flood|timeout|network/i.test(sent.error)) {
     await new Promise((r) => setTimeout(r, 2000))
@@ -238,9 +174,6 @@ export async function handleUploadChunk(req: NextRequest) {
         mimeType: 'application/octet-stream',
         caption,
       },
-      target.chatId,
-      target.botToken,
-      target.botApiBaseUrl,
     )
   }
   if (!sent.ok) {
@@ -254,8 +187,8 @@ export async function handleUploadChunk(req: NextRequest) {
     messageId: sent.document.messageId,
     fileId: sent.document.fileId,
     bytes: buf.byteLength,
-    storageMode: target.storageMode,
-    botApiBaseUrl: target.botApiBaseUrl || null,
+    storageMode: 'server' as const,
+    botApiBaseUrl: null,
   })
 }
 
@@ -278,10 +211,7 @@ export async function handleUploadStatus(req: NextRequest) {
     return uerr('VALIDATION_ERROR', 'Valid `size`, `chunkSize`, and `chunkCount` are required.', 400)
   }
 
-  const refs = (Array.isArray(body.chunks) ? body.chunks : []).map((r) => ({
-    ...r,
-    bot: botTargetForRef(user.dbUserId, r).bot,
-  }))
+  const refs = (Array.isArray(body.chunks) ? body.chunks : [])
   const verified = await verifyStagedChunks({ size, chunkSize, chunkCount }, refs)
   return Response.json({
     ok: true,
@@ -350,10 +280,7 @@ export async function handleUploadComplete(req: NextRequest) {
   }
 
   const sortedRefs = [...normalizedRefs].sort((a, b) => a.index - b.index)
-  const refsWithBot = sortedRefs.map((r) => ({
-    ...r,
-    bot: botTargetForRef(user.dbUserId, r).bot,
-  }))
+  const refsWithBot = sortedRefs
 
   const verified = await verifyStagedChunks({ size, chunkSize, chunkCount }, refsWithBot)
   if (!verified.ok) {
@@ -361,9 +288,8 @@ export async function handleUploadComplete(req: NextRequest) {
   }
 
   const firstRef = sortedRefs[0]
-  const firstBot = botTargetForRef(user.dbUserId, firstRef).bot
-  const firstMeta = await getFileDownloadUrl(firstRef.fileId, firstBot.botToken, firstBot.botApiBaseUrl).catch(() => null)
-  const effectiveStorageMode: 'server' | 'custom' = firstRef.storageMode ?? resolveStorageMode(user.dbUserId)
+  const firstMeta = await statDocument(firstRef.fileId).catch(() => null)
+  const effectiveStorageMode = 'server' as const
 
   const parts: FilePartRef[] = sortedRefs.map((r) => ({
     index: r.index,
@@ -425,15 +351,7 @@ export async function handleUploadAbort(req: NextRequest) {
   const rawChunks = Array.isArray(body.chunks) ? body.chunks : []
   const targets = rawChunks
     .filter((c) => typeof c.messageId === 'number' && c.messageId > 0)
-    .map((c) => {
-      const resolved = botTargetForRef(user.dbUserId, { storageMode: c.storageMode, botApiBaseUrl: c.botApiBaseUrl })
-      return {
-        messageId: c.messageId!,
-        chatId: resolved.chatId,
-        botToken: resolved.bot.botToken,
-        botApiBaseUrl: resolved.bot.botApiBaseUrl,
-      }
-    })
+    .map((c) => ({ messageId: c.messageId! }))
   const deleted = await deleteStagedChunks(targets)
   return Response.json({ ok: true, success: true, deleted, attempted: targets.length })
 }

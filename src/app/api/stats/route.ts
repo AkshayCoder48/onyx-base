@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -9,7 +10,7 @@ export const maxDuration = 60
  * records, collections, files, bytes, api keys, share tokens, spaces,
  * 7-day activity. Everything live from the account's own engine.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { getStats, listShareTokens, listApiKeys, listCollections } = await import('@/lib/data-store')
@@ -36,3 +37,5 @@ export async function GET(req: NextRequest) {
     collectionsDetail: cols.map((c) => ({ name: c.name, records: c.records })),
   })
 }
+
+export const GET = withAccount(GET_handler)

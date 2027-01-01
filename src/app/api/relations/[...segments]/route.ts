@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -48,7 +49,7 @@ async function writeRel(user: import('@/lib/auth').AuthenticatedUser, from: stri
   return { durable: r.durable }
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [from, id, action] = segments ?? []
   if (!from || !id) return uerr('VALIDATION_ERROR', 'Path: /api/relations/{collection}/{documentId}', 400)
@@ -70,7 +71,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ segm
   return uok({ from, id, targets: rel?.targets ?? [], count: rel?.targets.length ?? 0, updatedAt: rel?.updatedAt ?? null })
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [from, id] = segments ?? []
   if (!from || !id) return uerr('VALIDATION_ERROR', 'Path: /api/relations/{collection}/{documentId}', 400)
@@ -83,7 +84,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ segm
   return uok({ from, id, targets, count: targets.length, ...w }, 201)
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function POST_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [from, id] = segments ?? []
   if (!from || !id) return uerr('VALIDATION_ERROR', 'Path: /api/relations/{collection}/{documentId}', 400)
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ seg
   return uok({ from, id, targets, added: t, count: targets.length, ...w }, 201)
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [from, id] = segments ?? []
   if (!from || !id) return uerr('VALIDATION_ERROR', 'Path: /api/relations/{collection}/{documentId}', 400)
@@ -127,3 +128,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ s
   const w = await writeRel(cred.cred.user, from, id, kept)
   return uok({ deleted: true, removed: { collection: tcol, id: tid }, remaining: kept.length, ...w })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

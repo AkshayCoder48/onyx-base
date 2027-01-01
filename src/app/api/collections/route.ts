@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -11,7 +12,7 @@ export const maxDuration = 60
  * flagged). POST creates one { name } — it appears in the dashboard
  * immediately even before any record is written.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listCollections } = await import('@/lib/data-store')
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** POST /api/collections — create { name } (idempotent, validated). */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -38,3 +39,6 @@ export async function POST(req: NextRequest) {
   const existed = r.ok ? r.existed : false
   return uok({ name, created, existed, records: 0, note: 'Visible in the dashboard immediately — write a key with POST /api/keys {"collection":"' + name + '"}.' }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

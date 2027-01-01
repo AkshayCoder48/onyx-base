@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -9,7 +10,7 @@ export const maxDuration = 60
  * PUT /api/cache/{name}/{ckey} — cache set (body: { value, ttlSeconds? }).
  * DELETE /api/cache/{name}/{ckey} — evict.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
   const { name, ckey } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   return uok({ cache: name, key: ckey, value: rec.value, expiresAt: rec.expiresAt ?? null })
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
+async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
   const { name, ckey } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -32,7 +33,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ name
   return uok({ set: true, cache: name, key: ckey, expiresAt: r.expiresAt ?? null, durable: r.durable }, 201)
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name: string; ckey: string }> }) {
   const { name, ckey } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -41,3 +42,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   if (!r.removed) return uerr('CACHE_MISS', `Cache miss: "${name}:${ckey}".`, 404)
   return uok({ evicted: true, cache: name, key: ckey })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

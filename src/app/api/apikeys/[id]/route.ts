@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** GET /api/apikeys/{id} — one key's metadata (never the secret). */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** PATCH /api/apikeys/{id} — update scopes/limits/expiry { rotate: true } rotates the secret (returned once). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function PATCH_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -36,7 +37,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** DELETE /api/apikeys/{id} — revoke instantly. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -46,3 +47,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!k) return uerr('KEY_NOT_FOUND', `API key "${id}" not found.`, 404)
   return uok({ revoked: true, id, name: k.name, revokedAt: new Date().toISOString() })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

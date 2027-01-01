@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -38,7 +39,7 @@ async function readRule(user: import('@/lib/auth').AuthenticatedUser, collection
   return v === 'public' ? 'public' : 'private'
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { collection } = await params
@@ -70,7 +71,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ coll
   })
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
+async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
   const { collection } = await params
   if (!collection) return uerr('VALIDATION_ERROR', 'Collection name required.', 400)
   const cred = await resolveCredential(req, 'write')
@@ -84,7 +85,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ coll
   return uok({ collection, access: body.access, updated: true, durable: r.durable })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ collection?: string }> }) {
   const { collection } = await params
   if (!collection) return uerr('VALIDATION_ERROR', 'Collection name required.', 400)
   const cred = await resolveCredential(req, 'delete')
@@ -94,3 +95,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ c
   if (!r.removed) return uerr('RULE_NOT_FOUND', `No access rule for "${collection}" (already private by default).`, 404)
   return uok({ collection, access: 'private', reset: true, durable: r.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

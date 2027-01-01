@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { listHistory, restoreHistoryVersion } from '@/lib/db-features'
@@ -17,7 +18,7 @@ function safeParse(raw: string): unknown {
  * GET /api/v1/history?collection=default&key=k&limit=10 — version ring for
  * a key (latest superseded values first, capped at 10).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -45,7 +46,7 @@ export async function GET(req: NextRequest) {
  * POST /api/v1/history { collection, key, versionIndex } — restore a
  * previous value of a key (durable write; the restore itself is versioned).
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -66,3 +67,6 @@ export async function POST(req: NextRequest) {
     return fail(err instanceof Error ? err.message : 'Restore failed.', 404)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

@@ -1,8 +1,9 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { deleteCollection, resolveChatId, awaitDurabilityGate, maybeRehydrateAccount } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
-import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -17,7 +18,7 @@ export const maxDuration = 60
  * DURABILITY GATE: waits for the pinned drop (bounded 22s) before responding
  * honestly (`durable` flag) — a delete that only landed in local memory could
  * resurrect after an instance recycle. */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ name: string }> },
 ) {
@@ -37,15 +38,8 @@ export async function DELETE(
 
   const durable = await awaitDurabilityGate(user.userId, `collection.delete:${name}`)
   await logAction(user, 'collection.delete', undefined, `name=${name}`, 'dashboard')
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'collection.delete',
-      detail: `name=${name} (${removed} records)`,
-      source: 'dashboard',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    chatId,
-  )
+  
   return ok({ deleted: true, removed, durable, ...(durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) })
 }
+
+export const DELETE = withAccount(DELETE_handler)

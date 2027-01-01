@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { convergeAccountView } from '@/lib/kv'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
-import { v7Ok } from '@/lib/v7'
+import { v7Ok } from '@/lib/http-cache'
 import { getAnalytics } from '@/lib/data-store'
 
 export const runtime = 'nodejs'
@@ -13,7 +14,7 @@ export const runtime = 'nodejs'
  *  - top keys by recent activity
  *  - 14-day activity series
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -25,3 +26,5 @@ export async function GET(req: NextRequest) {
 
   return v7Ok(analytics, req.headers.get('if-none-match'))
 }
+
+export const GET = withAccount(GET_handler)

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, coerceValue, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import { setKey } from '@/lib/kv'
@@ -29,7 +30,7 @@ export const runtime = 'nodejs'
 type RpcName = 'count_records' | 'sum' | 'aggregate' | 'search' | 'touch'
 const KNOWN: RpcName[] = ['count_records', 'sum', 'aggregate', 'search', 'touch']
 
-export async function POST(
+async function POST_handler(
   req: NextRequest,
   ctx: { params: Promise<{ name: string }> },
 ) {
@@ -242,3 +243,5 @@ function safeParse(raw: string): unknown {
 
 // Suppress unused import warning — listCollections may be useful in future RPCs.
 void listCollections
+
+export const POST = withAccount(POST_handler)

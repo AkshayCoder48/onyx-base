@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { getTemplateView, deleteTemplate } from '@/lib/email-templates'
@@ -11,7 +12,7 @@ export const runtime = 'nodejs'
  *
  * Auth: platform API key.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   return ok({ template: view })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -44,3 +45,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   }
   return ok({ deleted: true, name: decodeURIComponent(name) })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

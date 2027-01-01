@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateAdmin, ok, fail } from '@/lib/auth'
 import {
@@ -20,7 +21,7 @@ export const runtime = 'nodejs'
  *   - enabled (true when either list is non-empty)
  *   - yourIp (the caller's resolved IP, for convenience)
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const user = await authenticateAdmin(req.headers.get('authorization'))
   if (!user) return fail('Unauthorized. Admin key required.', 401)
 
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
  * Runtime mutations are in-memory only — they do NOT persist across server
  * restarts. For permanent rules, set the IP_ALLOWLIST env var.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const user = await authenticateAdmin(req.headers.get('authorization'))
   if (!user) return fail('Unauthorized. Admin key required.', 401)
 
@@ -110,3 +111,6 @@ export async function POST(req: NextRequest) {
     400,
   )
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

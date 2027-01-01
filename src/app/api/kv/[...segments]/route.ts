@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -21,18 +22,24 @@ async function adapt(ctx: Ctx): Promise<ItemCtx> {
   return { params: Promise.resolve({ key: seg[seg.length - 1] ?? '' }) }
 }
 
-export async function GET(req: NextRequest, ctx: Ctx) {
+async function GET_handler(req: NextRequest, ctx: Ctx) {
   return keysItemRoute.GET(req, await adapt(ctx))
 }
-export async function PUT(req: NextRequest, ctx: Ctx) {
+async function PUT_handler(req: NextRequest, ctx: Ctx) {
   return keysItemRoute.PUT(req, await adapt(ctx))
 }
-export async function PATCH(req: NextRequest, ctx: Ctx) {
+async function PATCH_handler(req: NextRequest, ctx: Ctx) {
   return keysItemRoute.PATCH(req, await adapt(ctx))
 }
-export async function DELETE(req: NextRequest, ctx: Ctx) {
+async function DELETE_handler(req: NextRequest, ctx: Ctx) {
   return keysItemRoute.DELETE(req, await adapt(ctx))
 }
-export async function HEAD(req: NextRequest, ctx: Ctx) {
+async function HEAD_handler(req: NextRequest, ctx: Ctx) {
   return keysItemRoute.HEAD(req, await adapt(ctx))
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const HEAD = withAccount(HEAD_handler)

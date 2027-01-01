@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { findUserByDbId } from '@/lib/data-store'
@@ -11,7 +12,7 @@ export const runtime = 'nodejs'
  * Returns the identity of the currently authenticated developer. Used by the
  * dashboard to rehydrate a session from localStorage on page load.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -24,3 +25,5 @@ export async function GET(req: NextRequest) {
     isAdmin: user.isAdmin,
   })
 }
+
+export const GET = withAccount(GET_handler)

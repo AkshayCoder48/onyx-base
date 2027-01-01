@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -11,7 +12,7 @@ export const maxDuration = 60
  *     pin). (PRD: "Import database data".)
  */
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -31,3 +32,5 @@ export async function POST(req: NextRequest) {
   const r = await importRecords(cred.cred.user, inputs, 'backup-import')
   return uok({ imported: r.imported, requested: inputs.length, durable: r.durable, mode: 'upsert — existing keys are overwritten, others untouched' }, 201)
 }
+
+export const POST = withAccount(POST_handler)

@@ -1,7 +1,7 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { exportData, logAction } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
 import { parsePagination, paginationMeta } from '@/lib/pagination'
 
 export const runtime = 'nodejs'
@@ -23,7 +23,7 @@ export const runtime = 'nodejs'
  * a user record literally named `__pagination` would be shadowed in paginated
  * responses (unpaginated exports are untouched).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -52,12 +52,8 @@ export async function GET(req: NextRequest) {
     (collection ? `collection=${collection}` : 'all') +
     (pagination ? ` limit=${pagination.limit} offset=${pagination.offset}` : '')
   await logAction(user, 'export', undefined, detail, 'api')
-  void sendEventMessage({
-    owner: user.userId,
-    event: 'export',
-    detail,
-    source: 'api',
-    ts: Math.floor(Date.now() / 1000),
-  })
+  
   return ok({ data: out })
 }
+
+export const GET = withAccount(GET_handler)

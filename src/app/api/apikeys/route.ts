@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -15,7 +16,7 @@ export const maxDuration = 60
  * requiring an api-key credential with admin-equivalent ownership: the key
  * list is the account owner's own keys).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   if (cred.cred.kind !== 'api-key') {
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
   return uok({ keys, count: keys.length })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   if (cred.cred.kind !== 'api-key') {
@@ -63,3 +64,6 @@ export async function POST(req: NextRequest) {
     usage: 'Authorization: Bearer ' + k.key,
   }, 201)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

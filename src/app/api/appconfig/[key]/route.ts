@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** GET /api/appconfig/{key} — read one config entry (feature flag / setting). */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
   const { key } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ key:
 }
 
 /** PUT /api/appconfig/{key} — set/replace { value, description? }. */
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
+async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
   const { key } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -36,7 +37,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ key:
 }
 
 /** DELETE /api/appconfig/{key} — remove the config entry. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
   const { key } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -45,3 +46,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ k
   if (!r.removed) return uerr('CONFIG_NOT_FOUND', `Config "${key}" is not set.`, 404)
   return uok({ deleted: true, key })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

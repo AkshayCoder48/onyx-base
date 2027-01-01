@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { ok, getPublicOrigin } from '@/lib/auth'
 
@@ -10,7 +11,7 @@ export const runtime = 'nodejs'
  * `NEXT_PUBLIC_APP_URL` env var). This lets the CLI and external SDKs
  * auto-discover the hosted endpoint instead of hard-coding localhost.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   return ok({
     publicUrl: getPublicOrigin(req),
     name: 'Onyx Base',
@@ -18,3 +19,5 @@ export async function GET(req: NextRequest) {
     storage: 'telegram',
   })
 }
+
+export const GET = withAccount(GET_handler)

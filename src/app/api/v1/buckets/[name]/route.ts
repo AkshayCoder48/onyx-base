@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { getBucket, updateBucketAccess, deleteBucket } from '@/lib/buckets'
@@ -10,7 +11,7 @@ type RouteContext = { params: Promise<{ name: string }> }
 /**
  * GET /api/v1/buckets/:name — bucket detail + its files.
  */
-export async function GET(req: NextRequest, ctx: RouteContext) {
+async function GET_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest, ctx: RouteContext) {
  * PATCH /api/v1/buckets/:name — update the access policy.
  * Body: { "access": "public" | "private" }
  */
-export async function PATCH(req: NextRequest, ctx: RouteContext) {
+async function PATCH_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -67,7 +68,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
  * DELETE /api/v1/buckets/:name — drop the bucket (files keep existing and
  * fall back to their own per-file access rule).
  */
-export async function DELETE(req: NextRequest, ctx: RouteContext) {
+async function DELETE_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -80,3 +81,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
   if (!res.ok) return fail(res.error, 404)
   return ok({ deleted: true, bucket: name, durable: res.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

@@ -73,7 +73,7 @@ import { randomUUID } from 'crypto'
 import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
 
-import { deleteKvMessage, getFileDownloadUrl } from '@/lib/telegram'
+import { deleteTelegramMessage, downloadDocumentBytes, statDocument } from '@/lib/mtproto/files'
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 
@@ -207,20 +207,16 @@ const UPLOAD_ROOT = path.join(os.tmpdir(), 'onyxbase-uploads')
 
 /** How to reach the bot that staged a given chunk (resolved by the caller from
  *  the ref's storageMode — keeps this lib free of data-store imports). */
-export interface BotTarget {
-  botToken: string
-  botApiBaseUrl: string
-}
 
 /** Verify that every staged chunk exists on Telegram with the expected byte size. */
 export async function verifyStagedChunks(
   plan: Pick<UploadPlan, 'size' | 'chunkSize' | 'chunkCount'>,
-  refs: (ChunkRef & { bot: BotTarget })[],
+  refs: ChunkRef[],
 ): Promise<{ ok: true; verified: number; missing: number[]; mismatched: number[] } | { ok: false; verified: number; missing: number[]; mismatched: number[]; error: string }> {
   const missing: number[] = []
   const mismatched: number[] = []
   let verified = 0
-  const byIndex = new Map<number, ChunkRef & { bot: BotTarget }>()
+  const byIndex = new Map<number, ChunkRef>()
   for (const r of refs) byIndex.set(r.index, r)
 
   const checkIndexes: number[] = []
@@ -236,7 +232,7 @@ export async function verifyStagedChunks(
       batch.map(async (idx) => {
         const ref = byIndex.get(idx)!
         const expected = chunkExpectedSize(plan.size, plan.chunkSize, plan.chunkCount, idx)
-        const resolved = await getFileDownloadUrl(ref.fileId, ref.bot.botToken, ref.bot.botApiBaseUrl)
+        const resolved = await statDocument(ref.fileId)
         if (!resolved) {
           missing.push(idx)
           return
@@ -273,7 +269,7 @@ export async function verifyStagedChunks(
  */
 export async function downloadAndAssemble(
   plan: Pick<UploadPlan, 'size' | 'chunkSize' | 'chunkCount' | 'mimeType'>,
-  refs: (ChunkRef & { bot: BotTarget })[],
+  refs: ChunkRef[],
 ): Promise<Blob> {
   const workspace = path.join(UPLOAD_ROOT, randomUUID())
   await mkdir(workspace, { recursive: true })
@@ -281,28 +277,9 @@ export async function downloadAndAssemble(
     const parts: Buffer[] = []
     for (const ref of refs) {
       const expected = chunkExpectedSize(plan.size, plan.chunkSize, plan.chunkCount, ref.index)
-      const resolved = await getFileDownloadUrl(ref.fileId, ref.bot.botToken, ref.bot.botApiBaseUrl)
-      if (!resolved) {
-        throw new Error(`Chunk ${ref.index}: Telegram could not resolve the staged file (getFile failed).`)
-      }
-      if (resolved.fileSize !== null && resolved.fileSize !== expected) {
-        throw new Error(
-          `Chunk ${ref.index} is ${resolved.fileSize} bytes on Telegram but ${expected} were declared — the transfer is inconsistent. Abort and retry.`,
-        )
-      }
-      const res = await fetch(resolved.url)
-      if (!res.ok || !res.body) {
-        throw new Error(`Chunk ${ref.index}: download failed (HTTP ${res.status}).`)
-      }
-      // Stream to the transient workspace — O(chunkSize) memory.
-      const target = path.join(workspace, `chunk-${String(ref.index).padStart(6, '0')}.part`)
-      const ws = createWriteStream(target)
-      await pipeline(Readable.fromWeb(res.body as never), ws)
-      const buf = await readFile(target)
-      if (buf.length !== expected) {
-        throw new Error(
-          `Chunk ${ref.index} downloaded as ${buf.length} bytes — expected ${expected}. The transfer is corrupt; abort and retry.`,
-        )
+      const buf = await downloadDocumentBytes(ref.fileId)
+      if (!buf || buf.length !== expected) {
+        throw new Error(`Chunk ${ref.index}: expected ${expected} bytes, got ${buf?.length ?? 0}. Abort and retry.`)
       }
       parts[ref.index] = buf
     }
@@ -323,12 +300,12 @@ export async function downloadAndAssemble(
 
 /** Delete staged chunk documents from Telegram (best-effort, never throws). */
 export async function deleteStagedChunks(
-  refs: { messageId: number; chatId: string; botToken: string; botApiBaseUrl: string }[],
+  refs: { messageId: number }[],
 ): Promise<number> {
   let deleted = 0
   for (const r of refs) {
     if (!Number.isInteger(r.messageId) || r.messageId <= 0) continue
-    const ok = await deleteKvMessage(r.messageId, r.chatId, r.botToken, r.botApiBaseUrl).catch(() => false)
+    const ok = await deleteTelegramMessage(r.messageId).catch(() => false)
     if (ok) deleted++
   }
   return deleted

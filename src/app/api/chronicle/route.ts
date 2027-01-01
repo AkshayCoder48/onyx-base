@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -10,7 +11,7 @@ export const maxDuration = 60
  * Per-key trail + restore live in the catch-all child ([...segments]).
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listLogs } = await import('@/lib/data-store')
@@ -38,3 +39,5 @@ export async function GET(req: NextRequest) {
   const page = items.slice(offset, offset + limit)
   return uok({ events: page, count: items.length, limit, offset })
 }
+
+export const GET = withAccount(GET_handler)

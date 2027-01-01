@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import {
   findFileByPublicIdFresh,
@@ -53,50 +54,6 @@ export function OPTIONS(): Response {
  * a download.
  */
 
-async function resolveV5PartsResponse(req: NextRequest, id: string, opts: { patient?: boolean } = {}): Promise<Response | null> {
-  try {
-    const { v5Configured } = await import('@/lib/v5/db')
-    if (!v5Configured()) return null
-    const { loadBlobForServe, serveBlobParts } = await import('@/lib/v5/blob-parts')
-    let manifest = await loadBlobForServe(id)
-    if (!manifest) {
-      // Cross-instance freshness (file mode): the blob may have been
-      // finalized on another instance after this one booted. One
-      // rate-limited Telegram snapshot probe + retry before falling through.
-      try {
-        const { ensureFreshness } = await import('@/lib/v5/sync')
-        await ensureFreshness()
-        manifest = await loadBlobForServe(id)
-        // PATIENT second probe: a /f/ hit within the first ~2-4s after
-        // finalize races the durable snapshot upload. Wait past the probe
-        // rate-limit and try once more — a just-uploaded video must never
-        // 404 for its owner. Only for well-formed blob ids (public route:
-        // unauthenticated traffic must not earn free sleeps).
-        if (!manifest && opts.patient && /^blb_[a-z0-9]+$/.test(id)) {
-          // 2.2s: past the finalize snapshot's typical upload window AND the
-          // probe rate limit (force bypasses it anyway).
-          await new Promise((r) => setTimeout(r, 2200))
-          await ensureFreshness({ force: true })
-          manifest = await loadBlobForServe(id)
-        }
-      } catch {
-        /* fall through */
-      }
-    }
-    if (!manifest || !manifest.isPublic) return null
-    if (manifest.status !== 'ready' || !manifest.parts || manifest.parts.length === 0) return null
-    return serveBlobParts(manifest, {
-      rangeHeader: req.headers.get('range'),
-      ifNoneMatch: req.headers.get('if-none-match'),
-      filename: manifest.filename || id,
-      mimeType: manifest.mimeType || 'application/octet-stream',
-      etag: manifest.checksum,
-      isPublic: manifest.isPublic,
-    })
-  } catch {
-    return null
-  }
-}
 
 /** Append CORS headers to any serving response (public files are embedded cross-origin). */
 function withCors(res: Response): Response {
@@ -105,56 +62,12 @@ function withCors(res: Response): Response {
   return res
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   return withCors(await GETImpl(req, id))
 }
 
 async function GETImpl(req: NextRequest, id: string) {
-  // ─── V5 parts mode: permanent Telegram-backed files (Range-aware) ─────────
-  // patient: a GET (video player / XML viewer / download) right after
-  // finalize may race the durable snapshot — probe twice before 404ing.
-  const partsResponse = await resolveV5PartsResponse(req, id, { patient: true })
-  if (partsResponse) return partsResponse
-
-  // ─── V5 fast path (single-PUT staging blobs) ──────────────────────────────
-  // When the V5 engine is configured, a ready public blob with this id is
-  // served directly from V5 staging (authoritative instant path). Falls
-  // through to the V4 Telegram flow otherwise — V4 URLs keep working.
-  try {
-    const { v5Configured } = await import('@/lib/v5/db')
-    if (v5Configured()) {
-      const { getBlob, blobContentStream } = await import('@/lib/v5/blobs')
-      let blob = await getBlob(id)
-      if (!blob) {
-        // Cross-instance freshness (file mode): the blob may have been
-        // finalized on another instance after this one booted. One
-        // rate-limited Telegram snapshot probe + retry before 404ing.
-        try {
-          const { ensureFreshness } = await import('@/lib/v5/sync')
-          await ensureFreshness()
-          blob = await getBlob(id)
-        } catch {
-          /* fall through to V4 */
-        }
-      }
-      if (blob && blob.status === 'ready' && blob.isPublic) {
-        const headers = new Headers()
-        headers.set('Content-Type', blob.mimeType || 'application/octet-stream')
-        const safeName = encodeURIComponent(blob.filename || id).replace(/'/g, '%27')
-        const inline = req.nextUrl.searchParams.get('inline') === '1'
-        headers.set('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"; filename*=UTF-8''${safeName}`)
-        if (blob.checksum) headers.set('ETag', blob.checksum)
-        headers.set('Content-Length', String(blob.size))
-        if (req.headers.get('if-none-match') && req.headers.get('if-none-match') === blob.checksum) {
-          return new Response(null, { status: 304, headers })
-        }
-        return new Response(blobContentStream(blob), { status: 200, headers })
-      }
-    }
-  } catch {
-    /* V5 unavailable → fall through to V4 */
-  }
 
   // Converged public lookup: a permanent link minted seconds ago on another
   // instance must not 404 here while the manifest converges. On a local miss
@@ -238,47 +151,12 @@ async function GETImpl(req: NextRequest, id: string) {
  * ETag) without transferring bytes. Used by download managers and players to
  * probe a file before ranged retrieval.
  */
-export async function HEAD(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function HEAD_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   return withCors(await HEADImpl(req, id))
 }
 
 async function HEADImpl(req: NextRequest, id: string) {
-  // V5 parts mode: resolve metadata and answer with real headers.
-  try {
-    const { v5Configured } = await import('@/lib/v5/db')
-    if (v5Configured()) {
-      const { loadBlobForServe } = await import('@/lib/v5/blob-parts')
-      let manifest = await loadBlobForServe(id)
-      if (!manifest) {
-        try {
-          const { ensureFreshness } = await import('@/lib/v5/sync')
-          await ensureFreshness()
-          manifest = await loadBlobForServe(id)
-          if (!manifest && /^blb_[a-z0-9]+$/.test(id)) {
-            await new Promise((r) => setTimeout(r, 2200))
-            await ensureFreshness({ force: true })
-            manifest = await loadBlobForServe(id)
-          }
-        } catch {
-          /* fall through */
-        }
-      }
-      if (manifest && manifest.isPublic && manifest.status === 'ready' && manifest.parts && manifest.parts.length > 0) {
-        const headers = new Headers()
-        const safeName = encodeURIComponent(manifest.filename || id).replace(/'/g, '%27')
-        headers.set('Content-Type', manifest.mimeType || 'application/octet-stream')
-        headers.set('Content-Disposition', `inline; filename="${safeName}"; filename*=UTF-8''${safeName}`)
-        headers.set('Content-Length', String(manifest.size))
-        headers.set('Accept-Ranges', 'bytes')
-        if (manifest.checksum) headers.set('ETag', `"${manifest.checksum}"`)
-        headers.set('Cache-Control', 'public, max-age=300')
-        return new Response(null, { status: 200, headers })
-      }
-    }
-  } catch {
-    /* fall through */
-  }
 
   // Everything else: reuse GET semantics cheaply where possible.
   const probe = new NextRequest(new URL(req.url), { method: 'GET', headers: req.headers, body: null })
@@ -290,3 +168,6 @@ async function HEADImpl(req: NextRequest, id: string) {
   }
   return new Response(null, { status: res.status, headers })
 }
+
+export const GET = withAccount(GET_handler)
+export const HEAD = withAccount(HEAD_handler)

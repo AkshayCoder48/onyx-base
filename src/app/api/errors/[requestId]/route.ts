@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 import type { ApiErrorEntry } from '@/lib/error-log'
@@ -11,7 +12,7 @@ export const maxDuration = 60
  * at /api/errors (route.ts in this directory).
  */
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
   const { requestId } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -23,3 +24,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ requ
   const trail = items.filter((e) => e.requestId === requestId)
   return uok({ requestId, errors: trail, count: trail.length, note: 'Every recorded error carrying this request ID.' })
 }
+
+export const GET = withAccount(GET_handler)

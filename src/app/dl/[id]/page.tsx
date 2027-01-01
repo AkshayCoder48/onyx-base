@@ -15,7 +15,7 @@ import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw, ShieldCheck 
  *   1. GET /f/[id]/manifest — the tiny JSON "master link" (filename, size,
  *      chunk count, per-chunk sha256 + URLs).
  *   2. Fetch the chunks in parallel (bounded concurrency — 5 at a time) via
- *      the per-part proxy; the bot token never leaves the server.
+ *      the per-part proxy; the Telegram session never leaves the server.
  *   3. Verify every chunk's sha256 (Web Crypto) — a corrupted part is
  *      re-fetched automatically, once; persistent failures stop the
  *      assembly with an exact per-part error.

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { importRecords } from '@/lib/kv'
@@ -20,7 +21,7 @@ const MAX_RECORDS = 5000
  * batch — per-key syncs would throttle Telegram's same-chat pin limit.
  * Idempotent: safe to retry the batch when durable=false.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -70,3 +71,5 @@ export async function POST(req: NextRequest) {
   )
   return ok(result)
 }
+
+export const POST = withAccount(POST_handler)

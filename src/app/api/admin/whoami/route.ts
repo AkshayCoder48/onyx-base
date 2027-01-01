@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateAdmin, ok, fail } from '@/lib/auth'
 
@@ -10,7 +11,7 @@ export const runtime = 'nodejs'
  * Confirms the caller is an admin. Used by the admin dashboard to validate
  * the session on page load. Returns 401 for non-admin keys.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const user = await authenticateAdmin(req.headers.get('authorization'))
   if (!user) return fail('Unauthorized. Admin key required.', 401)
   return ok({
@@ -19,3 +20,5 @@ export async function GET(req: NextRequest) {
     apiKeyName: user.apiKeyName,
   })
 }
+
+export const GET = withAccount(GET_handler)

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { uok } from '@/lib/unified-api'
 
 export const runtime = 'nodejs'
@@ -8,7 +9,7 @@ export const maxDuration = 60
  * Import: /api/backup/import. Snapshots: /api/snapshots.
  */
 
-export async function GET() {
+async function GET_handler() {
   return uok({
     backup: {
       export: 'GET /api/backup/export (?collection= for one collection) — flat "<collection>.<key>" map.',
@@ -17,3 +18,5 @@ export async function GET() {
     },
   })
 }
+
+export const GET = withAccount(GET_handler)

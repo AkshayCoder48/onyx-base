@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { listWebhooks, createWebhook, listWebhookDeliveries, WEBHOOK_EVENTS } from '@/lib/db-features'
@@ -8,7 +9,7 @@ export const maxDuration = 60
 /**
  * GET /api/v1/webhooks — list webhooks (+ recent deliveries with ?deliveries=1).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
  *         "secret": "optional" (auto-generated when omitted) }
  * Response includes the FULL secret once — copy it now.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -57,3 +58,6 @@ export async function POST(req: NextRequest) {
     return fail(err instanceof Error ? err.message : 'Webhook creation failed.', 400)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

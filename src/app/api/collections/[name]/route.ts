@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -8,7 +9,7 @@ export const maxDuration = 60
  * GET /api/collections/{name} — collection info + key list (paginated).
  *   ?limit=&offset=&prefix= filter + total count.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
 }
 
 /** PATCH /api/collections/{name} — rename { name: 'newName' } (records re-keyed). */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function PATCH_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -85,7 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ na
  * DELETE /api/collections/{name} — delete the collection + its records.
  *   ?purge=0 keeps records (default purge=1 deletes them).
  */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -100,3 +101,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   const durable = await awaitDurabilityGate(cred.cred.user.userId, `collection.delete:${name}`)
   return uok({ deleted: true, name, recordsDeleted: removed, durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

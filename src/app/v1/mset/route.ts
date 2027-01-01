@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, coerceValue, fail, ok } from '@/lib/auth'
 import { setKeysBulk, type BulkSetEntry } from '@/lib/kv'
-import { lastThrottleInfo } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 import { resolveRequestId } from '@/lib/request-id'
 import { perfLatency, perfStart } from '@/lib/perf'
 
@@ -37,7 +38,7 @@ export const maxDuration = 60
  */
 const MSET_MAX_ENTRIES = 100
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
   const p = perfStart()
@@ -142,3 +143,5 @@ export async function POST(req: NextRequest) {
     return done(fail(`mset failed: ${msg}`, 500))
   }
 }
+
+export const POST = withAccount(POST_handler)

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listCredentialViews, MAX_CREDENTIALS } from '@/lib/email-credentials'
@@ -11,7 +12,7 @@ export const runtime = 'nodejs'
  *
  * POST /api/credentials — alias of POST /api/credentials/connect.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -25,3 +26,5 @@ export async function GET(req: NextRequest) {
 }
 
 export { POST } from './connect/route'
+
+export const GET = withAccount(GET_handler)

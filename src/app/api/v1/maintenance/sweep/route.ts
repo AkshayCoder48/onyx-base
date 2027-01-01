@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok } from '@/lib/auth'
 import { sweepExpiredRecords } from '@/lib/db-features'
@@ -10,10 +11,12 @@ export const maxDuration = 120
  * whose TTL is past. (Reads already treat expired keys as missing — this
  * reclaims storage + manifest bytes.)
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
   const r = await sweepExpiredRecords(user)
   return ok(r)
 }
+
+export const POST = withAccount(POST_handler)

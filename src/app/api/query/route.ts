@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -17,7 +18,7 @@ export const maxDuration = 60
  * number, boolean compared by ===; $in takes an array. Everything runs
  * server-side over the account's own records only.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -110,3 +111,5 @@ function matchCond(actual: unknown, cond: unknown): boolean {
   }
   return JSON.stringify(actual) === JSON.stringify(cond)
 }
+
+export const POST = withAccount(POST_handler)

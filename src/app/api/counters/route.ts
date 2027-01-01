@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -18,7 +19,7 @@ const ctrKey = (name: string) => `ctr:${name}`
 
 interface CounterDoc { total: number; events: Record<string, number>; updatedAt: string }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
   return uok({ name, total: doc.total, events: doc.events, by, updatedAt: r.updatedAt }, 201)
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeysRaw } = await import('@/lib/kv')
@@ -53,3 +54,6 @@ export async function GET(req: NextRequest) {
   })
   return uok({ counters, count: counters.length, grandTotal: counters.reduce((n, c) => n + Number(c.total ?? 0), 0) })
 }
+
+export const POST = withAccount(POST_handler)
+export const GET = withAccount(GET_handler)

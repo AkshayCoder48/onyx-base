@@ -1,3 +1,6 @@
+import { currentContext } from '@/lib/mtproto/context'
+import type { Account } from '@/lib/account'
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -34,7 +37,7 @@ export const maxDuration = 60
 
 interface RtShape { event?: string; collection?: string; key?: string }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -42,9 +45,9 @@ export async function GET(req: NextRequest) {
   const key = p.get('key')
   const watch = (p.get('watch') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 
-  const { fetchAccountIndex } = await import('@/lib/telegram')
-  const idx = await fetchAccountIndex(undefined, undefined, undefined, { fresh: false }).catch(() => null)
-  const startRev = idx?.accounts?.[cred.cred.user.userId]?.messageId ?? 0
+  const kv = (currentContext().account as Account).kv
+  await kv.ensure().catch(() => {})
+  const startRev = kv.revision
   const userId = cred.cred.user.userId
 
   /** Does a change event pass the client's subscription filters? */
@@ -88,8 +91,8 @@ export async function GET(req: NextRequest) {
       const ticker = setInterval(async () => {
         if (closed) return
         try {
-          const i = await fetchAccountIndex(undefined, undefined, undefined, { fresh: false }).catch(() => null)
-          const rev = i?.accounts?.[userId]?.messageId ?? 0
+          await kv.ensure().catch(() => {})
+          const rev = kv.revision
           if (rev !== lastRev) {
             lastRev = rev
             // When the bump was caused by an API mutation, kv.ts stored the
@@ -121,3 +124,5 @@ export async function GET(req: NextRequest) {
     },
   })
 }
+
+export const GET = withAccount(GET_handler)

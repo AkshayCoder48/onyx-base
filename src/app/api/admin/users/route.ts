@@ -1,21 +1,13 @@
 import { NextRequest } from 'next/server'
-import { authenticateAdmin, ok, fail } from '@/lib/auth'
-import { adminListAllUsers, adminGetGlobalStats } from '@/lib/data-store'
+import { withAccount } from '@/lib/account'
+import { authenticateAdmin, fail, ok } from '@/lib/auth'
+import { listUsers, registryIsPersistent } from '@/lib/registry'
 
 export const runtime = 'nodejs'
 
-/**
- * GET /api/admin/users
- * Auth: Bearer onyxbase_...
- *
- * Returns ALL users with summary stats (records, collections, files, api keys).
- * This is the data behind the admin dashboard's user list.
- */
-export async function GET(req: NextRequest) {
-  const user = await authenticateAdmin(req.headers.get('authorization'))
-  if (!user) return fail('Unauthorized. Admin key required.', 401)
-  return ok({
-    users: adminListAllUsers(),
-    stats: adminGetGlobalStats(),
-  })
-}
+/** Identity metadata only. Administrators never see another user's data. */
+export const GET = withAccount(async (req: NextRequest) => {
+  if (!(await authenticateAdmin(req.headers.get('authorization')))) return fail('Administrator access required.', 403)
+  const users = await listUsers()
+  return ok({ users, stats: { users: users.length, suspended: users.filter((u) => u.suspended).length }, persistent: registryIsPersistent() })
+})

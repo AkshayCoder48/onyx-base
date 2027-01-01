@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** GET /api/counters/{name} — one counter's total + event breakdown (0 when unset). */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
 }
 
 /** DELETE /api/counters/{name} — reset a counter to zero (removes it). */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -25,3 +26,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   const r = await deleteKey(cred.cred.user, `ctr:${name}`, 'default', 'unified-counters')
   return uok({ reset: true, name, existed: r.removed })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

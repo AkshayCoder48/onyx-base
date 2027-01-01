@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -14,7 +15,7 @@ export const maxDuration = 60
  *   retries with capped history; `secret` shown only at create/rotate time.
  * POST /api/webhooks/{id}/test exists on the /{id} route.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listWebhooks, listWebhookDeliveries, WEBHOOK_EVENTS } = await import('@/lib/db-features')
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -55,3 +56,6 @@ export async function POST(req: NextRequest) {
     return uerr('VALIDATION_ERROR', e instanceof Error ? e.message : String(e), 400)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
-import { v7Ok } from '@/lib/v7'
-import { lastThrottleInfo } from '@/lib/telegram'
+import { v7Ok } from '@/lib/http-cache'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 import { setKey, deleteKey } from '@/lib/kv'
 
 export const runtime = 'nodejs'
@@ -26,7 +27,7 @@ export const maxDuration = 60
  * dashboard transferred megabytes, parsed them client-side, then rendered
  * one 50-row page. `?limit=0` opts out (legacy full fetch, e.g. export).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
  * Body: { "key", "value", "collection"?, "type"? }
  * Upserts a record from the dashboard UI.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -100,3 +101,6 @@ export async function POST(req: NextRequest) {
   const throttle = record.durable ? undefined : (lastThrottleInfo() ?? undefined)
   return ok({ record, ...(throttle ? { throttle } : {}) })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

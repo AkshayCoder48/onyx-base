@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -16,7 +17,7 @@ export const maxDuration = 60
  * The SECRET value is returned exactly ONCE in the response — never again.
  * Read-only by default. Public ≠ write: write must be explicit.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listShareTokens, shareTokenStatus } = await import('@/lib/data-store')
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
   return uok({ tokens, count: tokens.length })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -82,3 +83,6 @@ export async function POST(req: NextRequest) {
     return uerr('VALIDATION_ERROR', e instanceof Error ? e.message : String(e), 400)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

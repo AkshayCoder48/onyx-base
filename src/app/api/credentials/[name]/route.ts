@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { getCredentialView, deleteCredential } from '@/lib/email-credentials'
@@ -14,7 +15,7 @@ export const runtime = 'nodejs'
  * Auth: platform API key. Credentials are tenant-scoped — one user can
  * never read or delete another user's credential.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   return ok({ credential: view })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -49,3 +50,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   }
   return ok({ deleted: true, name: decoded })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

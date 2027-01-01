@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, getPublicOrigin } from '@/lib/auth'
 import {
@@ -16,7 +17,7 @@ export const maxDuration = 60
  * Converged: a local miss pulls the FRESH account manifest before a 404, so
  * recently-uploaded files resolve from every serverless instance.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
  * Converged + durable: rehydrate-on-miss before 404ing, and the account
  * manifest pin lands before success is reported.
  */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -52,3 +53,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   await logAction(user, 'file.delete', undefined, removed.fileName, 'api')
   return ok({ deleted: true, id, durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

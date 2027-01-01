@@ -87,7 +87,7 @@ export const UNIFIED_ENDPOINTS: EndpointDoc[] = [
   { method: 'DELETE', path: '/api/appconfig/{key}', summary: 'Remove a config entry.', auth: 'credential', permission: 'delete', response: '{ deleted }' },
   // ── stats / events / webhooks ────────────────────────────────────────
   { method: 'GET', path: '/api/stats', summary: 'Database + storage statistics: records, collections, spaces, files, bytes, tokens, 7-day activity.', auth: 'credential', permission: 'read', response: '{ records, collections, files, bytes, activity }' },
-  { method: 'GET', path: '/api/events', summary: 'Realtime change-feed (SSE): `change` events whenever ANYTHING in the account changes (API, dashboard, or bot).', auth: 'credential', permission: 'read', response: 'text/event-stream' },
+  { method: 'GET', path: '/api/events', summary: 'Realtime change-feed (SSE): `change` events whenever ANYTHING in the account changes (API or dashboard).', auth: 'credential', permission: 'read', response: 'text/event-stream' },
   { method: 'GET', path: '/api/realtime', summary: 'Realtime subscriptions (SSE) with filters ?collection=&key=&watch=k1,k2 — key changes, document create/update/delete as `change` events (PRD Realtime).', auth: 'credential', permission: 'read', response: 'text/event-stream (hello, change, keep-alive)' },
   // ── vault / cdn / chronicle ──────────────────────────────────────────────
   { method: 'GET', path: '/api/vault', summary: 'List sealed secrets (masked — names/groups/versions only, never values) ?group=.', auth: 'credential', permission: 'read', response: '{ secrets: [{ name, group, valueLength, updatedAt }] }' },

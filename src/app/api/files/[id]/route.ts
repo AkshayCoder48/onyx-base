@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -13,7 +14,7 @@ export const maxDuration = 300
  * DELETE /api/files/{fileId} — permanent delete (DB + Telegram document),
  *   durability-gated.
  */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** HEAD /api/files/{fileId} — existence + size headers (204/404). */
-export async function HEAD(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function HEAD_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -57,7 +58,7 @@ export async function HEAD(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** DELETE /api/files/{fileId} — permanent delete (DB + Telegram), durability-gated. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -68,3 +69,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const durable = await awaitDurabilityGate(user.userId, 'file.delete').catch(() => false)
   return uok({ deleted: true, id, fileName: removed.fileName, durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const HEAD = withAccount(HEAD_handler)
+export const DELETE = withAccount(DELETE_handler)

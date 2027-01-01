@@ -1,6 +1,7 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, coerceValue, fail, ok } from '@/lib/auth'
-import { lastThrottleInfo } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 import { setKey } from '@/lib/kv'
 import { resolveRequestId } from '@/lib/request-id'
 import { perfLatency, perfStart } from '@/lib/perf'
@@ -83,7 +84,7 @@ function sweepIdemStore(now: number): void {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const start = Date.now()
   const requestId = resolveRequestId(req.headers)
   const p = perfStart()
@@ -280,3 +281,5 @@ export async function POST(req: NextRequest) {
     }
   }
 }
+
+export const POST = withAccount(POST_handler)

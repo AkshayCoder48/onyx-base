@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -20,7 +21,7 @@ export const maxDuration = 60
  *   record holding description + settings) so it shows up in the dashboard
  *   instantly. Rename = PATCH; delete = DELETE (removes the collections).
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const flat = req.nextUrl.searchParams.get('flat') === '1'
@@ -71,7 +72,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** POST /api/spaces — create { name, description? }. */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -96,3 +97,6 @@ export async function POST(req: NextRequest) {
  * Spaces are namespaces; sub-resources live under /api/collections with the
  * '<space>__<collection>' naming convention. Use GET /api/spaces to see them.
  */
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

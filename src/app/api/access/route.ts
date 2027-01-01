@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 
@@ -9,7 +10,7 @@ export const maxDuration = 60
  * Per-collection PUT/DELETE live at /api/access/{collection}.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeys } = await import('@/lib/kv')
@@ -30,3 +31,5 @@ export async function GET(req: NextRequest) {
     note: 'Unlisted collections default to private. Read-only keys + per-key policies: /api/apikeys; resource-scoped tokens: /api/tokens.',
   })
 }
+
+export const GET = withAccount(GET_handler)

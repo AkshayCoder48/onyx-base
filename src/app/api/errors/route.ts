@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 import type { ApiErrorEntry } from '@/lib/error-log'
@@ -17,7 +18,7 @@ export const maxDuration = 60
  * of the flat API surface (best-effort, never blocks the response).
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeys } = await import('@/lib/kv')
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
   return uok({ errors: filtered.slice(offset, offset + limit), count: filtered.length, limit, offset })
 }
 
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const { listKeys, deleteKey } = await import('@/lib/kv')
@@ -77,3 +78,6 @@ export async function DELETE(req: NextRequest) {
   }
   return uok({ cleared: true, removed, scope: before ? `errors before ${before}` : 'all' })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

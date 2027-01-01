@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import {
@@ -8,7 +9,6 @@ import {
   flushAccountSync,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
 } from '@/lib/data-store'
 import { logAction, getKey } from '@/lib/kv'
 import { SYSTEM_TABLES_COLLECTION, parseSchemaFromRecordValue } from '@/lib/tables'
@@ -21,7 +21,7 @@ type RouteContext = { params: Promise<{ name: string }> }
  * GET /api/v1/tables/:name — table detail (auto-generated).
  * Returns row count, schema (when declared), and createdAt.
  */
-export async function GET(req: NextRequest, ctx: RouteContext) {
+async function GET_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -49,7 +49,7 @@ export async function GET(req: NextRequest, ctx: RouteContext) {
  * DELETE /api/v1/tables/:name — drop the table (all rows + schema record).
  * Mirrors deleteCollection: engine drop + Telegram mirror.
  */
-export async function DELETE(req: NextRequest, ctx: RouteContext) {
+async function DELETE_handler(req: NextRequest, ctx: RouteContext) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -60,7 +60,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
 
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
 
   // Drop the schema row first (so a dropped table leaves no schema ghost).
   const schemaRecord = findRecord(user.dbUserId, SYSTEM_TABLES_COLLECTION, name)
@@ -75,3 +75,6 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
   await logAction(user, 'collection.delete', undefined, `table=${name} rows=${removed}`, 'api')
   return ok({ deleted: true, table: name, rowsRemoved: removed, durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const DELETE = withAccount(DELETE_handler)

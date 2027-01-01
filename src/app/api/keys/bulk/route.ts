@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, MAX_BATCH_OPS, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -10,7 +11,7 @@ export const maxDuration = 60
  *   Every entry validated; per-entry results returned. Durable = mirrored
  *   to Telegram before responding.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -27,3 +28,5 @@ export async function POST(req: NextRequest) {
   const okCount = r.results.filter((x) => x.ok).length
   return uok({ results: r.results, applied: okCount, failed: r.results.length - okCount, durable: r.durable }, 201)
 }
+
+export const POST = withAccount(POST_handler)

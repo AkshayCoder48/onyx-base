@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
 import {
@@ -12,7 +13,6 @@ import {
   type ShareTokenPermissions,
 } from '@/lib/data-store'
 import { logAction } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
 import { fireWebhook } from '@/lib/db-features'
 
 export const runtime = 'nodejs'
@@ -21,7 +21,7 @@ export const maxDuration = 60
 /**
  * GET /api/dashboard/share-tokens/[id] — token metadata + usage.
  */
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -48,7 +48,7 @@ export async function GET(
  *     "revoked"?: boolean }
  * Revocation is immediate (hash index updated, manifest re-sync scheduled).
  */
-export async function PATCH(
+async function PATCH_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -98,16 +98,7 @@ export async function PATCH(
   )
   if (patch.revoked === true) {
     fireWebhook(user, 'token.revoke', { id, label: updated.label })
-    void sendEventMessage(
-      {
-        owner: user.userId,
-        event: 'share.revoke',
-        detail: `${updated.scope} · ${updated.collection}/${updated.key || '*'}`,
-        source: 'dashboard',
-        ts: Math.floor(Date.now() / 1000),
-      },
-      resolveChatId(user.dbUserId),
-    )
+    
   }
   return ok({
     shareToken: {
@@ -121,7 +112,7 @@ export async function PATCH(
  * DELETE /api/dashboard/share-tokens/[id] — hard-delete the record
  * (revocation-with-listing is PATCH {revoked:true}; this removes it entirely).
  */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -141,7 +132,7 @@ export async function DELETE(
  * POST /api/dashboard/share-tokens/[id] — ROTATE the secret: same record +
  * permissions, brand-new token string. Returns the plaintext ONCE.
  */
-export async function POST(
+async function POST_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -164,3 +155,8 @@ export async function POST(
     writeUrl: `${origin}/v1/write/${rotated.token}`,
   })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const POST = withAccount(POST_handler)

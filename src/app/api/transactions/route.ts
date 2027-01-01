@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -31,7 +32,7 @@ export const maxDuration = 60
  * locking beyond the manifest pin serialization).
  */
 
-export async function GET() {
+async function GET_handler() {
   return uok({
     transaction: {
       modes: [
@@ -46,7 +47,7 @@ export async function GET() {
   })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -123,3 +124,6 @@ export async function POST(req: NextRequest) {
         : 'Best-effort mode: partial application allowed.'),
   }, failed === 0 ? 201 : 200)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

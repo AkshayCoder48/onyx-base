@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -9,7 +10,7 @@ export const maxDuration = 60
  * (matches key name, JSON value contents and tags; `tag=` filters by tag).
  * This is the v3 advanced search, now in the unified namespace.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** POST /api/search — same via body { q, tag?, collection?, limit? }. */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const body = await (req.json().catch(() => ({}))) as Record<string, unknown>
@@ -37,3 +38,6 @@ export async function POST(req: NextRequest) {
   const results = await searchKeys(cred.cred.user, { query: q, tag, collection, limit })
   return uok({ query: { q: q || null, tag: tag || null, collection: collection ?? null }, count: results.length, results })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

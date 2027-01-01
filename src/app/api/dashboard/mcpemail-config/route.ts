@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
 import { getMcpeConfigView, MCPEMAIL_DEFAULT_SUBJECT, MCPEMAIL_DEFAULT_BODY } from '@/lib/mcpemail-config'
@@ -31,7 +32,7 @@ const DEPRECATION = {
 }
 
 /** GET — read-only legacy state + deprecation notice. */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** PUT — deprecated. Use POST /api/credentials/connect. */
-export async function PUT(_req: NextRequest) {
+async function PUT_handler(_req: NextRequest) {
   return Response.json(
     {
       ok: false,
@@ -62,7 +63,7 @@ export async function PUT(_req: NextRequest) {
 }
 
 /** DELETE — deprecated. Use DELETE /api/credentials/[name]. */
-export async function DELETE(_req: NextRequest) {
+async function DELETE_handler(_req: NextRequest) {
   return Response.json(
     {
       ok: false,
@@ -74,3 +75,7 @@ export async function DELETE(_req: NextRequest) {
     { status: 410 },
   )
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

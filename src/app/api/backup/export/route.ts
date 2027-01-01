@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 
@@ -10,7 +11,7 @@ export const maxDuration = 60
  * database spaces"). Feed the shape to POST /api/backup/import.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const collection = req.nextUrl.searchParams.get('collection') ?? undefined
@@ -18,3 +19,5 @@ export async function GET(req: NextRequest) {
   const data = await exportData(cred.cred.user, collection)
   return uok({ exportedAt: new Date().toISOString(), collection: collection ?? null, records: Object.keys(data ?? {}).length, data })
 }
+
+export const GET = withAccount(GET_handler)

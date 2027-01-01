@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -43,7 +44,7 @@ async function findIndex(user: import('@/lib/auth').AuthenticatedUser, collectio
   return r ? (r.value as { field: string; unique: boolean; createdAt: string }) : null
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
   return uok({ indexes, count: indexes.length })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest) {
   return uok({ index: { collection, field, unique }, documents: docs.length, distinctValues: byValue.size }, 201)
 }
 
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -138,3 +139,7 @@ export async function DELETE(req: NextRequest) {
   }
   return uok({ deleted: true, collection, field, mapEntriesRemoved: removed, durable: r.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail, type AuthenticatedUser } from '@/lib/auth'
 import {
@@ -7,7 +8,6 @@ import {
   flushAccountSync,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
   isSystemCollection,
 } from '@/lib/data-store'
 import { listKeysWithRehydrate, getKey, setKey, deleteKey, logAction } from '@/lib/kv'
@@ -362,7 +362,7 @@ async function buildSchemaFor(user: AuthenticatedUser, req: NextRequest): Promis
         if (check.schema.columns.length > 0) {
           const chatId = resolveChatId(user.dbUserId)
           const botToken = resolveBotToken(user.dbUserId)
-          const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+          const botApiBaseUrl = ''
           upsertRecord(user.dbUserId, user.userId, {
             collection: SYSTEM_TABLES_COLLECTION,
             key: check.schema.name,
@@ -387,7 +387,7 @@ async function buildSchemaFor(user: AuthenticatedUser, req: NextRequest): Promis
         const { deleteCollection, deleteRecord, findRecord } = await import('@/lib/data-store')
         const chatId = resolveChatId(user.dbUserId)
         const botToken = resolveBotToken(user.dbUserId)
-        const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+        const botApiBaseUrl = ''
         if (findRecord(user.dbUserId, SYSTEM_TABLES_COLLECTION, String(args.name))) {
           deleteRecord(user.dbUserId, SYSTEM_TABLES_COLLECTION, String(args.name), chatId, botToken, botApiBaseUrl)
         }
@@ -416,7 +416,7 @@ async function buildSchemaFor(user: AuthenticatedUser, req: NextRequest): Promis
  * it — no stale schema responses, no manual registration. Depth + field-count
  * limits guard against expensive queries.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -460,7 +460,7 @@ export async function POST(req: NextRequest) {
 }
 
 /** GET /api/v1/graphql — small introspection summary (which query fields exist). */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -478,3 +478,6 @@ export async function GET(req: NextRequest) {
     note: 'POST { query, variables? } — the schema is generated from your live tables on every request.',
   })
 }
+
+export const POST = withAccount(POST_handler)
+export const GET = withAccount(GET_handler)

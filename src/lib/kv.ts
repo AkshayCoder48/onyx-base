@@ -22,14 +22,10 @@ import {
   addLog,
   resolveChatId,
   resolveBotToken,
-  resolveBotApiBaseUrl,
   maybeRehydrateAccount,
-  backgroundFreshenAccount,
   flushAccountSync,
-  offloadLargeRecordValue,
-  LARGE_VALUE_THRESHOLD_BYTES,
 } from '@/lib/data-store'
-import { downloadJsonDocument } from '@/lib/telegram'
+import { downloadJsonDocument } from '@/lib/mtproto/files'
 import { notifyRealtime } from '@/lib/realtime'
 import { perfLatency } from '@/lib/perf'
 
@@ -140,7 +136,7 @@ export async function setKey(
   // Resolve the user's custom Telegram chat ID + bot token + Bot API URL (falls back to env defaults).
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
 
   const { record } = upsertRecord(user.dbUserId, user.userId, {
     collection: collectionName,
@@ -178,7 +174,6 @@ export async function setKey(
       }, 25000)
     })
     const gate = (async () => {
-      await offloadLargeRecordValue(user.dbUserId, collectionName, record.key, chatId, botToken, botApiBaseUrl)
       return await flushAccountSync(user.userId)
     })()
     durable = await Promise.race([gate, timeout]).finally(() => {
@@ -239,8 +234,8 @@ export async function getKey(
   if (rec.valueRef?.fileId) {
     try {
       const botToken = resolveBotToken(user.dbUserId)
-      const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
-      const text = await downloadJsonDocument(rec.valueRef.fileId, botToken, botApiBaseUrl)
+      const botApiBaseUrl = ''
+      const text = await downloadJsonDocument(rec.valueRef.fileId)
       if (text === null) {
         console.error(`[kv] large-value ref unreadable for ${collection}/${key}`)
         return null
@@ -291,7 +286,6 @@ export async function getKeyWithRehydrate(
     // Non-blocking freshness: another instance may have updated this key;
     // the next request sees it (≤2s window — same staleness the old blocking
     // guard already accepted, now off the request path).
-    backgroundFreshenAccount(user.userId)
     return rec
   }
   // Miss: blocking FRESH rehydrate + retry (read-your-writes across instances).
@@ -533,7 +527,7 @@ export async function importRecords(
 ): Promise<{ imported: number; durable: boolean }> {
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   const refKeys = new Set<string>()
   const bulk: Array<{
     collection: string
@@ -594,28 +588,6 @@ export async function importRecords(
       // Offload only records that CAN be large — the size check here avoids
       // an O(n) findRecord scan per small record (5000 small records × a
       // 100k store used to burn seconds of pure scanning per batch).
-      // PERF: large-value offloads upload Telegram documents — they run in
-      // bounded parallel (4) instead of sequential awaits (100 large values
-      // in one import used to serialize 100 upload RTTs).
-      const largeItems = bulk.filter((item) => {
-        if (refKeys.has(`${item.collection}|${item.key}`)) return false
-        return (item.value?.length ?? 0) > LARGE_VALUE_THRESHOLD_BYTES
-      })
-      let offloadCursor = 0
-      const offloadWorker = async (): Promise<void> => {
-        while (offloadCursor < largeItems.length) {
-          const item = largeItems[offloadCursor++]
-          await offloadLargeRecordValue(
-            user.dbUserId,
-            item.collection,
-            item.key,
-            chatId,
-            botToken,
-            botApiBaseUrl,
-          ).catch(() => undefined)
-        }
-      }
-      await Promise.all(Array.from({ length: Math.min(4, largeItems.length) }, () => offloadWorker()))
       return await flushAccountSync(user.userId)
     })()
     durable = await Promise.race([gate, timeout]).finally(() => {
@@ -646,7 +618,7 @@ export async function deleteKey(
 ): Promise<{ removed: boolean; durable: boolean }> {
   const chatId = resolveChatId(user.dbUserId)
   const botToken = resolveBotToken(user.dbUserId)
-  const botApiBaseUrl = resolveBotApiBaseUrl(user.dbUserId)
+  const botApiBaseUrl = ''
   // V7 'Ignis': ensure the record's segment is loaded (lazy read-through)
   // BEFORE the synchronous delete lookup — an evicted segment would make the
   // sync deleteRecord miss and answer a spurious 404.
@@ -815,8 +787,6 @@ export async function exportData(
   if (records.length === 0) {
     const rehydrated = await maybeRehydrateAccount(user.userId, { fresh: true })
     if (rehydrated) records = await listKeys(user, collection)
-  } else {
-    backgroundFreshenAccount(user.userId)
   }
   const out: Record<string, unknown> = {}
   for (const r of records) {

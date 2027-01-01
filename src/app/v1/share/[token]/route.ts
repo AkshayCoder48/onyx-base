@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { fail, ok } from '@/lib/auth'
 import {
@@ -23,7 +24,7 @@ export const runtime = 'nodejs'
  * A valid token whose target key does not exist (yet) returns value:null —
  * public consumers can detect null instead of crashing.
  */
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: Promise<{ token: string }> },
 ) {
@@ -94,3 +95,5 @@ export async function GET(
     expiresAt: record.expiresAt ?? null,
   })
 }
+
+export const GET = withAccount(GET_handler)

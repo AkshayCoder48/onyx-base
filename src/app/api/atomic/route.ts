@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -23,7 +24,7 @@ export const maxDuration = 60
  * is the new counter value. Every op is a single engine write — no partial
  * state is ever visible.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -100,3 +101,5 @@ export async function POST(req: NextRequest) {
 
   return uerr('VALIDATION_ERROR', 'Field `op` must be incr | decr | cas | upsert | delete-if.', 400)
 }
+
+export const POST = withAccount(POST_handler)

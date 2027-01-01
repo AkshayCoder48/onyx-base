@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -31,7 +32,7 @@ export const maxDuration = 60
  * chronicle for files.)
  */
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [scope, target] = segments ?? []
   const cred = await resolveCredential(req, 'read')
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ segm
  * DELETE was recent (record still exists durably). PRD: "Restore supported
  * previous states." Read-only chronicle consumers should treat 409 as final.
  */
-export async function POST(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function POST_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [scope] = segments ?? []
   if (scope !== 'restore') return uerr('VALIDATION_ERROR', 'Only /api/chronicle/restore is POSTable.', 400)
@@ -103,3 +104,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ seg
     409,
   )
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

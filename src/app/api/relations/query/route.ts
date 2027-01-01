@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -19,7 +20,7 @@ interface Target { collection: string; id: string }
 const isTarget = (t: unknown): t is Target =>
   !!t && typeof t === 'object' && typeof (t as Target).collection === 'string' && typeof (t as Target).id === 'string'
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -41,3 +42,5 @@ export async function POST(req: NextRequest) {
   }
   return uok({ target: { collection, id }, referencedBy: referencing, count: referencing.length })
 }
+
+export const POST = withAccount(POST_handler)

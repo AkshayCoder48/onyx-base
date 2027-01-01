@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -12,13 +13,13 @@ export const maxDuration = 300
  * at the top level — the dashboard's `api()` reader and PRD clients both
  * read the SAME response. No second route, no duplicated logic.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const user = cred.cred.user
 
-  const { listFileRecords, fileView, resolveBotApiBaseUrl } = await import('@/lib/data-store')
-  const { effectiveUploadLimitBytes } = await import('@/lib/telegram')
+  const { listFileRecords, fileView } = await import('@/lib/data-store')
+  const { effectiveUploadLimitBytes } = await import('@/lib/mtproto/files')
   const { convergeAccountView } = await import('@/lib/kv')
   const origin = new URL(req.url).origin
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1'
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
   const bucket = req.nextUrl.searchParams.get('bucket')
   const filtered = bucket ? files.filter((f) => (f.bucket ?? null) === bucket) : files
   const maxFileUploadBytes = Math.max(
-    effectiveUploadLimitBytes(resolveBotApiBaseUrl(user.dbUserId)),
+    effectiveUploadLimitBytes(),
     Number.MAX_SAFE_INTEGER,
   )
   const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest) {
  * carries the file id + download link. Auth: API keys AND share tokens
  * (write). Dual-shape: legacy `ok:true` + PRD `success:true`.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const user = cred.cred.user
@@ -118,3 +119,6 @@ export async function POST(req: NextRequest) {
     return uerr('UPLOAD_FAILED', 'The file upload failed while talking to storage. Please try again.', 502)
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

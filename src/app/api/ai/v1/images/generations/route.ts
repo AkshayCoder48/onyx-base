@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 
 export const runtime = 'nodejs'
@@ -14,7 +15,7 @@ export const maxDuration = 300
  * Response: OpenAI images shape `{ created, data: [{ url | b64_json }] }`
  * so the OpenAI SDK's images API works directly.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
   const prompt = String(body.prompt ?? '').trim()
   if (!prompt) return jsonError('invalid_request_error', 'Field `prompt` is required.', 400)
@@ -69,3 +70,5 @@ function jsonError(type: string, message: string, status: number): Response {
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
   })
 }
+
+export const POST = withAccount(POST_handler)

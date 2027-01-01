@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, ok, fail } from '@/lib/auth'
 import { listTemplateViews, saveTemplate, MAX_TEMPLATES } from '@/lib/email-templates'
@@ -13,7 +14,7 @@ export const runtime = 'nodejs'
  *
  * Auth: platform API key. Templates contain no secrets.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
   return ok({ templates: listTemplateViews(user.dbUserId) })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -45,3 +46,6 @@ export async function POST(req: NextRequest) {
     })
   }
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

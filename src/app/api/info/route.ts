@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
       maxValueBytes: 262144,
       maxBatchOps: 100,
       maxBodyBytes: 1048576,
-      maxUploadBytes: '50 MB (cloud Bot API) / 2 GB (self-hosted Local Bot API)',
+      maxUploadBytes: '2 GB per file (MTProto)',
       note: 'No quotas, no paid tiers — the only cost is your own Telegram bot.',
     },
   })

@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uerr } from '@/lib/unified-api'
 
@@ -48,42 +49,49 @@ async function withCollection(req: NextRequest, collection: string): Promise<Nex
 
 const bad = (message: string) => uerr('VALIDATION_ERROR', message, 400)
 
-export async function GET(req: NextRequest, ctx: Ctx) {
+async function GET_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length === 0) return collectionsRoute.GET(req)
   if (seg.length === 1) return collectionItemRoute.GET(req, nameCtx(seg[0]))
   return keysItemRoute.GET(await withCollection(req, seg[0]), keyCtx(seg[1]))
 }
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POST_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length === 0) return collectionsRoute.POST(req)
   if (seg.length === 1) return keysRoute.POST(await withCollection(req, seg[0]))
   return bad('Use PUT /api/data/{collection}/{docId} to replace a document.')
 }
 
-export async function PUT(req: NextRequest, ctx: Ctx) {
+async function PUT_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length < 2) return bad('Path: /api/data/{collection}/{docId} for document replace.')
   return keysItemRoute.PUT(await withCollection(req, seg[0]), keyCtx(seg[1]))
 }
 
-export async function PATCH(req: NextRequest, ctx: Ctx) {
+async function PATCH_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length === 1) return collectionItemRoute.PATCH(req, nameCtx(seg[0]))
   if (seg.length >= 2) return keysItemRoute.PATCH(await withCollection(req, seg[0]), keyCtx(seg[1]))
   return bad('Path: /api/data/{collection} (rename) or /api/data/{collection}/{docId} (patch).')
 }
 
-export async function DELETE(req: NextRequest, ctx: Ctx) {
+async function DELETE_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length === 1) return collectionItemRoute.DELETE(req, nameCtx(seg[0]))
   if (seg.length >= 2) return keysItemRoute.DELETE(await withCollection(req, seg[0]), keyCtx(seg[1]))
   return bad('Path: /api/data/{collection} for delete.')
 }
 
-export async function HEAD(req: NextRequest, ctx: Ctx) {
+async function HEAD_handler(req: NextRequest, ctx: Ctx) {
   const seg = ((await ctx.params) ?? {}).segments ?? []
   if (seg.length >= 2) return keysItemRoute.HEAD(await withCollection(req, seg[0]), keyCtx(seg[1]))
   return collectionsRoute.GET(req)
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const PUT = withAccount(PUT_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)
+export const HEAD = withAccount(HEAD_handler)

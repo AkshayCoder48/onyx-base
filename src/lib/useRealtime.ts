@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 /**
  * V8 Fusion realtime: the ETag change-feed.
  *
- * The dashboard polls GET /api/v8/poll every ~2.5s with If-None-Match. The
+ * The dashboard polls GET /api/v8/poll every ~15s with If-None-Match. The
  * server answers 304 (empty body, near-zero cost) while the account's
  * durable rev is unchanged; ANY change — a write on this instance, a write
  * on another serverless instance, or an operation made through the Telegram
@@ -73,7 +73,7 @@ export function useRealtime() {
 
     // Kick one immediate tick on mount, then the steady change-feed cadence.
     void tick()
-    const interval = setInterval(tick, 2500)
+    const interval = setInterval(tick, 15000)
     const onVisible = () => {
       if (document.visibilityState === 'visible') void tick()
     }

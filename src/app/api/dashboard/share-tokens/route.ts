@@ -1,6 +1,7 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail, getPublicOrigin } from '@/lib/auth'
-import { v7Ok } from '@/lib/v7'
+import { v7Ok } from '@/lib/http-cache'
 import {
   listShareTokens,
   createShareTokenV2,
@@ -11,7 +12,6 @@ import {
   type ShareTokenPermissions,
 } from '@/lib/data-store'
 import { logAction, convergeAccountView } from '@/lib/kv'
-import { sendEventMessage } from '@/lib/telegram'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -21,7 +21,7 @@ export const maxDuration = 60
  * computed status (active / expired / revoked), permissions, usage and
  * last-used info.
  */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
  * Response carries the PLAINTEXT token exactly ONCE (copy it then — it is
  * stored only as a hash).
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -157,16 +157,7 @@ export async function POST(req: NextRequest) {
     'dashboard',
   )
 
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'share.create',
-      detail: `${scope} · ${scope === 'key' ? `${collection}/${key}` : collection}${label ? ` · ${label}` : ''}`,
-      source: 'dashboard',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    resolveChatId(user.dbUserId),
-  )
+  
 
   return ok({
     shareToken: publicShareTokenView(created.record, origin),
@@ -176,3 +167,6 @@ export async function POST(req: NextRequest) {
     writeUrl: `${origin}/v1/write/${created.token}`,
   })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

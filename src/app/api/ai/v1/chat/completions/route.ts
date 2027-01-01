@@ -21,6 +21,7 @@
  *   { error: { type, message, provider, model, request_id, code, status } }
  */
 
+import { withAccount } from '@/lib/account'
 import { NextResponse } from "next/server";
 import {
   resolveGatewayModel,
@@ -565,7 +566,7 @@ function normalizeMessagesForGateway(
 }
 
 /** POST /api/v1/chat/completions (CORS-wrapped — see src/lib/api/cors.ts). */
-export async function POST(request: Request): Promise<Response> {
+async function POST_handler(request: Request): Promise<Response> {
   return withCors(await handleChatCompletions(request));
 }
 
@@ -2127,3 +2128,5 @@ function canonicalOrLegacyId(model: GatewayModel): string {
   const found = catalog.models.find((m) => m.upstreamId === model.upstream && m.providerId === model.provider);
   return found?.id ?? model.id;
 }
+
+export const POST = withAccount(POST_handler)

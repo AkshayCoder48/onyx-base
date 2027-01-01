@@ -1,7 +1,8 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail, ok } from '@/lib/auth'
 import { deleteKey } from '@/lib/kv'
-import { lastThrottleInfo } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 import { perfLatency, perfStart } from '@/lib/perf'
 
 export const runtime = 'nodejs'
@@ -17,7 +18,7 @@ export const maxDuration = 60
  * DELETE /v1/delete/[key]?collection=default
  * Auth: Authorization: Bearer kv_live_xxx
  */
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ key: string }> },
 ) {
@@ -69,3 +70,5 @@ export async function DELETE(
   }
   return done(ok({ deleted: true, key, collection, durable: result.durable, ...(result.durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) }))
 }
+
+export const DELETE = withAccount(DELETE_handler)

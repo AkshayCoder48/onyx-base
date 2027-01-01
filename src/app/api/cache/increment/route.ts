@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** POST /api/cache/increment — { name, key, by? } atomic cache counter (default +1; negative decrements). */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -23,3 +24,5 @@ export async function POST(req: NextRequest) {
   const r = await setKey(cred.cred.user, { key: full, collection: 'default', json: next, ttlMinutes: 3600 })
   return uok({ cache: name, key, previous: raw, value: next, by, expiresAt: r.expiresAt ?? null })
 }
+
+export const POST = withAccount(POST_handler)

@@ -18,7 +18,7 @@ const SPEC = {
     title: 'Onyx Base API',
     version: '1.0.0',
     description:
-      'Telegram-backed key-value & file store. A lightweight Supabase-style developer platform — an in-memory store is the fast local index, Telegram is the durable mirror. Bring a Bot Token + Chat ID (or use the built-in server-side bot) → get a key-value database AND a file store, plus a real-time dashboard, REST API, and a zero-dependency CLI.',
+      'Key-value & file store persisted in your Telegram Saved Messages over MTProto. Sign in with Telegram; use kv_live_* keys as Bearer tokens.',
     contact: { name: 'Onyx Base', url: 'https://llmstxt.org' },
   },
   servers: [{ url: '/', description: 'Relative to deployment root' }],
@@ -99,54 +99,18 @@ const SPEC = {
   },
   security: [{ bearerAuth: [] }],
   paths: {
+    '/api/auth/telegram/send-code': { post: { summary: 'Start Telegram login: { phone } (E.164)', responses: { '200': { description: 'flow token' } } } },
+    '/api/auth/telegram/verify': { post: { summary: 'Submit login code: { flow, code }', responses: { '200': { description: 'API key, or password_required' } } } },
+    '/api/auth/telegram/password': { post: { summary: 'Two-step verification: { flow, password }', responses: { '200': { description: 'API key' } } } },
+    '/api/auth/telegram/resend': { post: { summary: 'Resend code: { flow }', responses: { '200': { description: 'flow token' } } } },
+    '/api/auth/telegram/qr': { post: { summary: 'QR login poll: { flow? }', responses: { '200': { description: 'pending url, or API key' } } } },
+    '/api/auth/logout': { post: { summary: 'Revoke session: { revokeTelegram? }', responses: { '200': { description: 'OK' } } } },
+    '/api/v10/kv': { post: { summary: 'KV command: { cmd, namespace?, key?, keys?, value?, entries?, by?, ttl?, pattern?, cursor?, count? }', responses: { '200': { description: 'OK' } } } },
+    '/api/v10/sessions': { get: { summary: 'Telegram sessions', responses: { '200': { description: 'OK' } } }, delete: { summary: 'Revoke session (?id=)', responses: { '200': { description: 'OK' } } } },
+    '/api/v10/selftest': { post: { summary: 'Live storage round-trip with latencies', responses: { '200': { description: 'OK' } } } },
     // ─── Auth ──────────────────────────────────────────────────────────────
-    '/api/auth/register': {
-      post: {
-        summary: 'Create a new developer account',
-        description: 'Returns a `kv_live_*` API key. No auth required.',
-        security: [],
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  email: { type: 'string', format: 'email' },
-                  source: { type: 'string', enum: ['web', 'cli'] },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          '200': { description: 'Account created', content: { 'application/json': { schema: { $ref: '#/components/schemas/Ok' } } } },
-          '400': { description: 'Validation error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
-        },
-      },
-    },
-    '/api/auth/login': {
-      post: {
-        summary: 'Sign in with email + password',
-        security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { email: { type: 'string' }, password: { type: 'string' } }, required: ['email', 'password'] } } } },
-        responses: { '200': { description: 'OK' }, '401': { description: 'Invalid credentials' } },
-      },
-    },
-    '/api/auth/verify': {
-      post: {
-        summary: 'Verify an API key is valid + non-revoked',
-        security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { apiKey: { type: 'string' } }, required: ['apiKey'] } } } },
-        responses: { '200': { description: 'OK' }, '401': { description: 'Invalid or revoked' } },
-      },
-    },
     '/api/auth/whoami': {
       get: { summary: 'Verify the bearer key + show user', responses: { '200': { description: 'OK' }, '401': { description: 'Unauthorized' } } },
-    },
-    '/api/auth/recover': {
-      post: { summary: 'Recover a lost key via email + password', security: [], responses: { '200': { description: 'OK' } } },
     },
 
     // ─── Key-Value REST ───────────────────────────────────────────────────
@@ -415,20 +379,6 @@ const SPEC = {
       get: { summary: 'Masked view of one credential', parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'OK' }, '404': { description: 'credential_not_found' } } },
       delete: { summary: 'Disconnect a credential (sends then fail closed)', parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'Deleted' }, '404': { description: 'credential_not_found' } } },
     },
-    '/api/telegram/connect': {
-      post: {
-        summary: 'Connect your private Telegram configuration channel',
-        description:
-          'PRIVACY: for private/sensitive automation use YOUR OWN Telegram bot + channel. Body { chatId?, label?, botToken? } — the chat is pinged with the effective bot token BEFORE saving. Your named MCPEmail credentials are mirrored to this private pinned manifest (the durable credential bridge).',
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { chatId: { type: 'string', example: '-1001234567890' }, label: { type: 'string' }, botToken: { type: 'string', description: 'Your own bot token; omit to keep, null to clear.' } } } } } },
-        responses: { '200': { description: 'Connected (masked response — chat ID never echoed in full)' }, '400': { description: 'Telegram rejected the chat/bot pair' } },
-      },
-    },
-    '/api/telegram/config': {
-      get: { summary: 'Telegram bridge status (masked chat ID, never the bot token)', responses: { '200': { description: 'OK' } } },
-      put: { summary: 'Same as POST /api/telegram/connect', responses: { '200': { description: 'OK' } } },
-      delete: { summary: 'Revert to server-default Telegram config', responses: { '200': { description: 'OK' } } },
-    },
     '/api/dashboard/mcpemail-config': {
       get: { summary: 'LEGACY (deprecated) — read the retired single-config state', responses: { '200': { description: 'Legacy view + deprecation notice' } } },
       put: { summary: 'DEPRECATED (410) — use POST /api/credentials/connect', deprecated: true, responses: { '410': { description: 'Gone' } } },
@@ -488,66 +438,6 @@ const SPEC = {
     },
 
     // ─── V7 Ignis — instant-access architecture ─────────────────────────
-    '/api/v7/boot': {
-      get: {
-        summary: 'V7 Ignis: one-shot dashboard hydration (ETag/304)',
-        description:
-          'Returns EVERYTHING the dashboard needs at boot in ONE response: session, records, stats, analytics, collections, API keys, share tokens and recent logs. Carries a strong ETag — send If-None-Match from the previous boot to get an empty 304 when nothing changed (fully instant boot from the client cache, zero payload transfer). Replaces the old 8-request boot storm with a single function invocation.',
-        parameters: [
-          {
-            name: 'If-None-Match',
-            in: 'header',
-            required: false,
-            schema: { type: 'string' },
-            description: 'The ETag from your previous /api/v7/boot response. Match → 304 with an empty body.',
-          },
-        ],
-        responses: {
-          '200': { description: 'Full boot document', content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean', example: true }, data: { type: 'object', properties: { v: { type: 'integer', example: 7 }, arch: { type: 'string', example: 'ignis' }, session: { type: 'object' }, records: { type: 'object' }, stats: { type: 'object' }, analytics: { type: 'object' }, collections: { type: 'object' }, apiKeys: { type: 'object' }, shareTokens: { type: 'object' }, logs: { type: 'object' }, files: { type: 'object' } } } } } } } },
-          '304': { description: 'Cached copy still current (empty body)' },
-          '401': { description: 'Unauthorized' },
-        },
-      },
-    },
-    '/api/v7/batch': {
-      post: {
-        summary: 'V7 Ignis: batch KV operations in one round trip',
-        description:
-          'Execute up to 25 KV operations in a single function invocation. Ops: get / set / delete / list (each with optional collection). Per-op authorization mirrors the v1 surface (read scope for get/list, write for set, delete for delete). One op failing never aborts the batch — every op is answered individually. A low-invocation transport for grouped dashboard ops.',
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  ops: {
-                    type: 'array',
-                    maxItems: 25,
-                    items: {
-                      type: 'object',
-                      properties: {
-                        op: { type: 'string', enum: ['get', 'set', 'delete', 'list'] },
-                        key: { type: 'string' },
-                        value: {},
-                        collection: { type: 'string' },
-                      },
-                      required: ['op'],
-                    },
-                  },
-                },
-                required: ['ops'],
-              },
-            },
-          },
-        },
-        responses: {
-          '200': { description: '{ ok, data: { results: Array<per-op { ok, … } | { ok: false, error, code }> } }' },
-          '400': { description: 'Invalid ops array' },
-          '401': { description: 'Unauthorized' },
-        },
-      },
-    },
   },
 }
 

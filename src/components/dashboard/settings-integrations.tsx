@@ -83,18 +83,6 @@ interface TemplateView {
   updatedAt: string
 }
 
-interface TelegramConfigResponse {
-  customConfig: {
-    chatId: string
-    label: string | null
-    hasCustomBotToken: boolean
-    botApiBaseUrl: string | null
-    updatedAt: string
-  } | null
-  effectiveChatIdMasked: string
-  envBotConfigured: boolean
-  hasCustomBotToken: boolean
-}
 
 interface SendResponse {
   ok: boolean
@@ -162,7 +150,6 @@ export function IntegrationsTab() {
       <PrivacyNote />
       <StatusBanner credentials={credentials} />
       <CredentialsPanel credentials={credentials} onSaved={refresh} />
-      <TelegramBridgePanel />
       <ComposerPanel credentials={credentials} onSent={refresh} />
       <TemplatesPanel onChanged={refresh} />
       <RecentSendsPanel />
@@ -605,71 +592,6 @@ function CredentialsPanel({
 // Telegram bridge panel — where the named credentials live (private channel)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function TelegramBridgePanel() {
-  const api = useApi()
-  const { data } = useQuery({
-    queryKey: ['telegram-config-bridge'],
-    queryFn: () => api<TelegramConfigResponse>('/api/telegram/config'),
-  })
-  const custom = data?.customConfig ?? null
-  const bridged = Boolean(custom || data?.effectiveChatIdMasked)
-
-  return (
-    <div className="panel">
-      <PanelHeader
-        title={
-          <span className="flex items-center gap-2">
-            <MessageSquare className="size-3.5 text-zinc-500" /> Telegram credential bridge
-          </span>
-        }
-        meta={
-          <span
-            className={`rounded border px-1.5 py-px font-mono text-[9px] uppercase ${
-              bridged ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-400' : 'border-zinc-800 text-zinc-500'
-            }`}
-          >
-            {bridged ? 'private channel connected' : 'env default'}
-          </span>
-        }
-      />
-      <div className="px-4 py-3">
-        <p className="text-[11px] leading-relaxed text-zinc-400">
-          Your named credentials are stored inside <strong className="text-zinc-200">your own account</strong> and
-          mirrored to your private pinned Telegram manifest — that channel is the durable credential store (it
-          survives cold boots). For private work, use <strong className="text-zinc-200">your own</strong> bot + channel
-          so the configuration is not shared with anyone.
-        </p>
-        <div className="mt-3 space-y-1.5 rounded-md border border-zinc-800 bg-[#0c0c0f] p-3 font-mono text-[11px]">
-          <div className="flex justify-between gap-3">
-            <span className="text-zinc-600">Effective chat</span>
-            <span className="text-emerald-400">{data?.effectiveChatIdMasked || 'not configured'}</span>
-          </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-zinc-600">Bot</span>
-            <span className="text-zinc-300">
-              {data?.hasCustomBotToken ? 'your own bot token' : data?.envBotConfigured ? 'server default bot' : 'not configured'}
-            </span>
-          </div>
-          {custom?.label && (
-            <div className="flex justify-between gap-3">
-              <span className="text-zinc-600">Channel label</span>
-              <span className="text-zinc-300">{custom.label}</span>
-            </div>
-          )}
-          <div className="flex justify-between gap-3">
-            <span className="text-zinc-600">Bot API</span>
-            <span className="text-zinc-300">{custom?.botApiBaseUrl || 'cloud (api.telegram.org)'}</span>
-          </div>
-        </div>
-        <p className="mt-3 text-[10px] leading-relaxed text-zinc-600">
-          Manage the channel in <strong className="text-zinc-400">Settings → General → Telegram</strong>, via{' '}
-          <code className="font-mono">POST /api/telegram/connect</code>, or{' '}
-          <code className="font-mono">GET /api/telegram/config</code>.
-        </p>
-      </div>
-    </div>
-  )
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Composer — send a real email with live $VAR_NAME$ detection

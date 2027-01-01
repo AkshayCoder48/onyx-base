@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody } from '@/lib/unified-api'
 
@@ -30,7 +31,7 @@ export const maxDuration = 60
  * lists, never in logs), and the lib strips them from every other path.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const vault = await import('@/lib/fusion/vault')
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
   return uok({ secrets: await vault.listVault(user, p.get('group') ?? undefined) })
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const vault = await import('@/lib/fusion/vault')
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   return uok({ secret: r.secret }, 201)
 }
 
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const vault = await import('@/lib/fusion/vault')
@@ -81,7 +82,7 @@ export async function PUT(req: NextRequest) {
   return uok({ secret: r.secret, rotated: body.value !== undefined })
 }
 
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const vault = await import('@/lib/fusion/vault')
@@ -91,3 +92,8 @@ export async function DELETE(req: NextRequest) {
   if (!r.ok) return uerr('SECRET_NOT_FOUND', String(r.error), 404)
   return uok({ deleted: true, name })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

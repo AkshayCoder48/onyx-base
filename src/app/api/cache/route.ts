@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -20,7 +21,7 @@ export const maxDuration = 60
  */
 const cacheKey = (name: string, ckey: string) => `cache:${name}:${ckey}`
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listKeysRaw } = await import('@/lib/kv')
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
   return uok({ caches: Array.from(caches.entries()).map(([name, entries]) => ({ name, entries })), total: Array.from(caches.values()).reduce((a, b) => a + b, 0) })
 }
 
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -55,7 +56,7 @@ export async function PUT(req: NextRequest) {
   return uok({ set: true, cache: name, key, expiresAt: r.expiresAt ?? null, durable: r.durable }, 201)
 }
 
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
   const p = req.nextUrl.searchParams
@@ -67,3 +68,7 @@ export async function DELETE(req: NextRequest) {
   if (!r.removed) return uerr('CACHE_MISS', `Cache entry "${name}:${key}" not found (or expired).`, 404)
   return uok({ evicted: true, cache: name, key })
 }
+
+export const GET = withAccount(GET_handler)
+export const PUT = withAccount(PUT_handler)
+export const DELETE = withAccount(DELETE_handler)

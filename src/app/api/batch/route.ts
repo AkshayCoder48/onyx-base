@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, MAX_BATCH_OPS, valueTooLarge, MAX_VALUE_BYTES } from '@/lib/unified-api'
 
@@ -11,7 +12,7 @@ export const maxDuration = 60
  *   batch is applied in one pass (per-op errors never stop the rest).
  *   `atomic: true` → validate first, apply only if every op is valid.
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
   const body = await jsonBody(req)
@@ -52,3 +53,5 @@ export async function POST(req: NextRequest) {
     atomic,
   }, 201)
 }
+
+export const POST = withAccount(POST_handler)

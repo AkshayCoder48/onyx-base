@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, authorize, authorizeFailResponse, fail } from '@/lib/auth'
 import { orchestrateEmailSend } from '@/lib/email-automation'
@@ -41,7 +42,7 @@ export const runtime = 'nodejs'
  *
  * The response NEVER contains the MCPEmail key (or any credential material).
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   // ── 1. Platform API key authentication ──────────────────────────────────
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
@@ -81,6 +82,9 @@ export async function POST(req: NextRequest) {
   })
 }
 
-export function GET() {
+function GET_handler() {
   return fail('Method not allowed. Use POST.', 405, { code: 'method_not_allowed' })
 }
+
+export const POST = withAccount(POST_handler)
+export const GET = withAccount(GET_handler)

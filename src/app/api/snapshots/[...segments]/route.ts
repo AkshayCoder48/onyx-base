@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential } from '@/lib/unified-api'
 
@@ -26,7 +27,7 @@ async function loadSnap(user: import('@/lib/auth').AuthenticatedUser, id: string
   return r ? (r.value as SnapDoc) : null
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [id, action] = segments ?? []
   if (!id) return uerr('VALIDATION_ERROR', 'Snapshot id required.', 400)
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ segm
   })
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function POST_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [id, action] = segments ?? []
   if (action !== 'restore') return uerr('VALIDATION_ERROR', 'Only /api/snapshots/{id}/restore is POSTable here (create → POST /api/snapshots).', 400)
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ seg
   return uok({ restored: true, id, label: snap.label, collections: Object.keys(snap.collections ?? {}).length, imported: r.imported, durable: r.durable, mode: 'upsert (current data kept, snapshot values re-applied)' })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ segments: string[] }> }) {
   const { segments } = await params
   const [id] = segments ?? []
   if (!id) return uerr('VALIDATION_ERROR', 'Snapshot id required.', 400)
@@ -80,3 +81,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ s
   if (!r.removed) return uerr('SNAPSHOT_NOT_FOUND', `Snapshot "${id}" not found.`, 404)
   return uok({ deleted: true, id, durable: r.durable })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)
+export const DELETE = withAccount(DELETE_handler)

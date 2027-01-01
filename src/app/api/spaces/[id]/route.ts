@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, uerr, resolveCredential, jsonBody, targetCollection } from '@/lib/unified-api'
 
@@ -5,7 +6,7 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 /** GET /api/spaces/{spaceId} — one space's detail: descriptor + its collections + counts. */
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function GET_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: spaceId } = await params
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 /** PATCH /api/spaces/{spaceId} — update the descriptor { description?, name? }. */
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function PATCH_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: spaceId } = await params
   const cred = await resolveCredential(req, 'write')
   if (!cred.ok) return cred.res
@@ -57,7 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** DELETE /api/spaces/{spaceId} — delete the space + its collections (records kept unless ?purge=1). */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: spaceId } = await params
   const cred = await resolveCredential(req, 'delete')
   if (!cred.ok) return cred.res
@@ -82,3 +83,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (desc) await deleteKey(cred.cred.user, `space:${spaceId}`, 'default')
   return uok({ deleted: true, id: spaceId, collectionsRemoved: purge ? deletedCollections : 0, recordsDeleted: purge ? deletedRecords : 0, purged: purge, note: purge ? 'Space + its collections and records deleted.' : 'Space descriptor deleted; collections kept (pass ?purge=1 to delete them).' })
 }
+
+export const GET = withAccount(GET_handler)
+export const PATCH = withAccount(PATCH_handler)
+export const DELETE = withAccount(DELETE_handler)

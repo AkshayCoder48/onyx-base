@@ -1,3 +1,4 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { uok, resolveCredential } from '@/lib/unified-api'
 
@@ -10,7 +11,7 @@ export const maxDuration = 60
  * child ([...segments]): /api/cdn/{fileId}, /signed, /stats.
  */
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const cred = await resolveCredential(req, 'read')
   if (!cred.ok) return cred.res
   const { listFileRecords } = await import('@/lib/data-store')
@@ -33,3 +34,5 @@ export async function GET(req: NextRequest) {
     totalBytes: files.reduce((a, f) => a + f.size, 0),
   })
 }
+
+export const GET = withAccount(GET_handler)

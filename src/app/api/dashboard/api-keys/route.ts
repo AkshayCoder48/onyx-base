@@ -1,6 +1,7 @@
+import { withAccount } from '@/lib/account'
 import { NextRequest } from 'next/server'
 import { authenticateOrRespond, ok, fail } from '@/lib/auth'
-import { v7Ok } from '@/lib/v7'
+import { v7Ok } from '@/lib/http-cache'
 import {
   listApiKeys,
   createApiKey,
@@ -10,7 +11,7 @@ import {
   type ApiKeyOpts,
 } from '@/lib/data-store'
 import { logAction, convergeAccountView } from '@/lib/kv'
-import { lastThrottleInfo, sendEventMessage } from '@/lib/telegram'
+import { lastThrottleInfo } from '@/lib/mtproto/files'
 
 export const runtime = 'nodejs'
 // maxDuration 60: the durability gates (20-25s server-side caps over the
@@ -42,7 +43,7 @@ function apiKeyToView(k: ReturnType<typeof listApiKeys>[number]) {
 }
 
 /** GET /api/dashboard/api-keys — list the developer's API keys. */
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest) {
  *   rateLimitPerMin?: number | null    (null/0 = unlimited)
  *   rateLimitMbPerDay?: number | null  (null/0 = unlimited)
  */
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await authenticateOrRespond(req.headers.get('authorization'))
   if ('errorResponse' in auth) return auth.errorResponse
   const user = auth.user
@@ -91,15 +92,9 @@ export async function POST(req: NextRequest) {
   // (bounded 22s) and report `durable` honestly; false = retryable.
   const durable = await awaitDurabilityGate(user.userId, `apikey.create:${name}`)
   await logAction(user, 'apikey.create', undefined, `name=${name} scopes=${created.scopes.join(',') || '*'}`, 'dashboard')
-  void sendEventMessage(
-    {
-      owner: user.userId,
-      event: 'apikey.create',
-      detail: `name=${name} scopes=${created.scopes.join(',') || '*'}`,
-      source: 'dashboard',
-      ts: Math.floor(Date.now() / 1000),
-    },
-    resolveChatId(user.dbUserId),
-  )
+  
   return ok({ apiKey: apiKeyToView(created), durable, ...(durable ? {} : { throttle: lastThrottleInfo() ?? undefined }) })
 }
+
+export const GET = withAccount(GET_handler)
+export const POST = withAccount(POST_handler)

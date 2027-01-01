@@ -432,7 +432,7 @@ const cmd = {
 
     // `onyx login --key kv_live_xxx` - connect an existing account (e.g. one
     // created via the web signup form) without minting a new one. Validates the
-    // key against /api/auth/verify and persists it locally.
+    // key against /api/auth/whoami and persists it locally.
     if (flags.key && typeof flags.key === 'string') {
       const key = flags.key.trim()
       if (!/^kv_live_/i.test(key)) {
@@ -443,7 +443,7 @@ const cmd = {
       const server = serverFlag || ensureServer(existing)
       let data
       try {
-        data = await request('POST', server, '/api/auth/verify', { apiKey: key })
+        data = await request('GET', server, '/api/auth/whoami', { apiKey: key })
       } catch (err) {
         if (err.status === 401) {
           console.error(c('red', '✗ That API key is invalid or revoked.'))
@@ -466,46 +466,9 @@ const cmd = {
       return
     }
 
-    const existing = await readConfig()
-    if (existing && existing.apiKey && !flags.new) {
-      const server = ensureServer(existing)
-      console.log(c('yellow', '! Already logged in'))
-      console.log()
-      console.log(`  ${c('cyan', 'User ID')}   ${existing.userId}`)
-      console.log(`  ${c('cyan', 'API Key')}   ${c('yellow', existing.apiKey)}`)
-      console.log(`  ${c('cyan', 'Server')}    ${server}`)
-      console.log()
-      console.log(c('dim', `  To connect a different key instead, run \`onyx login --key kv_live_xxx\`.`))
-      console.log(c('dim', `  To create a new account instead, run \`onyx login --new\`.`))
-      console.log(c('dim', `  To clear this first, run \`onyx logout\`.`))
-      return
-    }
-
-    const server = serverFlag || ensureServer(existing)
-    const payload = { source: 'cli' }
-    if (name) payload.name = name
-    if (email) payload.email = email
-
-    let data
-    try {
-      data = await request('POST', server, '/api/auth/register', { body: payload })
-    } catch (err) {
-      return failNetwork(err, server)
-    }
-
-    const cfg = { userId: data.userId, apiKey: data.apiKey, server }
-    await writeConfig(cfg)
-
-    console.log(c('green', '✓ Account created'))
-    console.log()
-    console.log(`  ${c('cyan', 'User ID')}   ${data.userId}`)
-    if (data.name) console.log(`  ${c('cyan', 'Name')}      ${data.name}`)
-    if (data.email) console.log(`  ${c('cyan', 'Email')}     ${data.email}`)
-    console.log(`  ${c('cyan', 'API Key')}   ${c('yellow', data.apiKey)}`)
-    console.log()
-    console.log(c('dim', `Saved to ~/.onyx/config.json`))
-    console.log(c('dim', `Use this API key to log into the web dashboard.`))
-    console.log(c('dim', `Or sign up on the web and connect with: onyx login --key <api-key>`))
+    console.log(c('yellow', 'Accounts are Telegram accounts. Sign in on the web dashboard, create an API key, then run:'))
+    console.log('  onyx login --server <url> --key kv_live_...')
+    process.exit(1)
   },
 
   async set(args) {
@@ -1183,82 +1146,6 @@ const cmd = {
     process.exit(1)
   },
 
-  // ─── Telegram config ───────────────────────────────────────────────────────
-  //   onyx telegram-config              → view
-  //   onyx telegram-config set          → set (--chat-id, --bot-token, --label)
-  //   onyx telegram-config clear        → clear custom config
-  //
-  // NOTE: the server route implements PUT (not POST) for set - we use PUT so
-  // the command actually works against the live API.
-  'telegram-config': async function telegramConfig(args) {
-    const { positional, flags } = parseArgs(args)
-    const cfg = await requireAuth()
-    if (!cfg) return
-    const server = ensureServer(cfg)
-    const sub = positional[0]
-
-    if (!sub || sub === 'view') {
-      let data
-      try {
-        data = await request('GET', server, '/api/dashboard/telegram-config', { apiKey: cfg.apiKey })
-      } catch (err) {
-        return failNetwork(err, server)
-      }
-      console.log(`  ${c('cyan', 'Env Chat ID'.padEnd(22))}        ${data?.envChatId || '(none)'}`)
-      console.log(`  ${c('cyan', 'Effective Chat ID'.padEnd(22))}  ${data?.effectiveChatId || '(none)'}`)
-      console.log(`  ${c('cyan', 'Env Bot Configured'.padEnd(22))} ${data?.envBotConfigured ? c('green', 'yes') : c('red', 'no')}`)
-      console.log(`  ${c('cyan', 'Custom Bot Token'.padEnd(22))}   ${data?.hasCustomBotToken ? c('green', 'yes') : c('dim', 'no')}`)
-      if (data?.customConfig) {
-        console.log(`  ${c('cyan', 'Custom Chat ID'.padEnd(22))}   ${data.customConfig.chatId}`)
-        if (data.customConfig.label) console.log(`  ${c('cyan', 'Custom Label'.padEnd(22))}    ${data.customConfig.label}`)
-        console.log(`  ${c('cyan', 'Updated'.padEnd(22))}          ${timeAgo(data.customConfig.updatedAt)}`)
-      }
-      return
-    }
-
-    if (sub === 'set') {
-      const chatId = typeof flags['chat-id'] === 'string' ? flags['chat-id'].trim() : null
-      const botToken = typeof flags['bot-token'] === 'string' ? flags['bot-token'].trim() : undefined
-      const label = typeof flags.label === 'string' ? flags.label.trim() : null
-      if (!chatId) {
-        console.error(c('red', '✗ Usage: onyx telegram-config set --chat-id <id> [--bot-token <token>] [--label "note"]'))
-        process.exit(1)
-      }
-      const body = { chatId }
-      if (botToken !== undefined) body.botToken = botToken
-      if (label) body.label = label
-      let data
-      try {
-        data = await request('PUT', server, '/api/dashboard/telegram-config', {
-          body,
-          apiKey: cfg.apiKey,
-        })
-      } catch (err) {
-        return failNetwork(err, server)
-      }
-      console.log(c('green', '✓ Telegram config saved'))
-      console.log(`  ${c('dim', 'chat id:')}  ${data?.customConfig?.chatId ?? chatId}`)
-      if (data?.customConfig?.label) console.log(`  ${c('dim', 'label:')}    ${data.customConfig.label}`)
-      if (data?.telegram?.ok) console.log(`  ${c('dim', 'ping:')}     ${c('green', 'ok')}`)
-      return
-    }
-
-    if (sub === 'clear') {
-      try {
-        await request('DELETE', server, '/api/dashboard/telegram-config', {
-          apiKey: cfg.apiKey,
-        })
-      } catch (err) {
-        return failNetwork(err, server)
-      }
-      console.log(c('green', '✓ Telegram config cleared (reverted to env defaults)'))
-      return
-    }
-
-    console.error(c('red', `✗ Unknown subcommand: onyx telegram-config ${sub}`))
-    console.error(c('dim', `  Usage: onyx telegram-config [view|set|clear]`))
-    process.exit(1)
-  },
 
   // ─── API keys ──────────────────────────────────────────────────────────────
   //   onyx api-keys                       → list (shows scopes / limits / expiry)
@@ -1674,7 +1561,6 @@ function printHelp() {
     ['file-delete <fileId> [--yes]', 'Permanently delete a file'],
     ['share [list|create|revoke]', 'Manage public share tokens'],
     ['api-keys [list|create|update|revoke]', 'Manage API keys + per-key scopes / limits / expiry'],
-    ['telegram-config [view|set|clear]', 'View / set / clear custom Telegram config'],
     ['whoami', 'Show current credentials'],
     ['health', 'Check service + Telegram status'],
     ['admin [users|files|promote|admins]', 'Admin commands (requires onyxbase_ key)'],
@@ -1699,8 +1585,6 @@ function printHelp() {
   console.log(`  ${c('gray', '--limit <N>')}             Max log entries (default 20)`)
   console.log(`  ${c('gray', '--action <filter>')}       Filter logs by action`)
   console.log(`  ${c('gray', '--mode read|write|rw')}    Share token access mode`)
-  console.log(`  ${c('gray', '--chat-id <id>')}          Telegram chat id (telegram-config set)`)
-  console.log(`  ${c('gray', '--bot-token <token>')}     Telegram bot token (telegram-config set)`)
   console.log(`  ${c('gray', '--scopes a,b')}           API key scopes (api-keys create/update)`)
   console.log(`  ${c('gray', '                          ')}  read,write,delete,files,collections,export — omit for full access`)
   console.log(`  ${c('gray', '--expires-at <date>')}     API key expiry (api-keys create/update) — YYYY-MM-DD or ISO string`)
@@ -1724,7 +1608,6 @@ const ALIASES = {
   ls: 'list',
   keys: 'api-keys',
   col: 'collections',
-  tg: 'telegram-config',
 }
 
 async function main() {
