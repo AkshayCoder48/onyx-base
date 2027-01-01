@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useApi } from '@/lib/api'
+import { normalizeHealth } from '@/lib/health'
 import { Button } from '@/components/ui/button'
 import { PanelHeader } from './shared'
 import { StatusDot, type StatusLevel } from './shared'
@@ -30,27 +31,6 @@ import { cn } from '@/lib/utils'
    (/api/dashboard/status?forceProbe=1) and the retry-all-failed action.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-interface HealthResponse {
-  ok: boolean
-  status: 'healthy' | 'degraded' | 'unhealthy'
-  components: {
-    api: StatusLevel
-    database: StatusLevel
-    telegram: StatusLevel
-    realtime: StatusLevel
-  }
-  details: {
-    api: string
-    database: string
-    telegram: string
-    realtime: string
-  }
-  timestamp: string
-  elapsedMs: number
-  requestId?: string
-}
-
-
 export function DiagnosticsTab() {
   const api = useApi()
   const qc = useQueryClient()
@@ -58,7 +38,7 @@ export function DiagnosticsTab() {
 
   const { data: health, refetch: refetchHealth, isFetching: healthFetching } = useQuery({
     queryKey: ['health'],
-    queryFn: () => api<HealthResponse>('/api/health'),
+    queryFn: async () => normalizeHealth(await api('/api/health')),
     refetchInterval: 30000,
   })
 

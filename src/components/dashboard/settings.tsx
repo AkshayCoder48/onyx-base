@@ -60,7 +60,7 @@ export function SettingsView() {
             key={t.id}
             onClick={() => setTab(t.id)}
             className={cn(
-              'h-7 flex-1 rounded-[4px] px-3 text-[12px] font-medium transition-colors sm:flex-none',
+              'h-7 min-w-0 flex-auto truncate rounded-[4px] px-1 text-[12px] font-medium transition-colors sm:flex-none sm:px-3',
               tab === t.id
                 ? 'bg-zinc-800 text-zinc-100'
                 : 'text-zinc-500 hover:text-zinc-300',

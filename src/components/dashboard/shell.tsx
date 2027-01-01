@@ -80,16 +80,18 @@ export function DashboardShell() {
 
           {/* Breadcrumb */}
           <nav className="flex min-w-0 items-center gap-1.5 text-[13px]" aria-label="Breadcrumb">
-            <span className="font-display text-[12px] font-semibold tracking-[0.08em] text-zinc-500">
+            <span className="hidden font-display text-[12px] font-semibold tracking-[0.08em] text-zinc-500 sm:block">
               ONYXBASE
             </span>
-            {section && (
+            {/* Phones show only the current view; skip a section that just
+                repeats it ("Overview › Overview"). */}
+            {section && section !== viewLabel && (
               <>
-                <ChevronRight className="size-3 shrink-0 text-zinc-600" aria-hidden="true" />
-                <span className="shrink-0 text-zinc-400">{section}</span>
+                <ChevronRight className="hidden size-3 shrink-0 text-zinc-600 sm:block" aria-hidden="true" />
+                <span className="hidden shrink-0 text-zinc-400 sm:block">{section}</span>
               </>
             )}
-            <ChevronRight className="size-3 shrink-0 text-zinc-600" aria-hidden="true" />
+            <ChevronRight className="hidden size-3 shrink-0 text-zinc-600 sm:block" aria-hidden="true" />
             <span className="truncate font-medium text-zinc-100">{viewLabel}</span>
             {view === 'database' && (
               <>
@@ -152,7 +154,7 @@ function ConnectionChip({ connected }: { connected: boolean }) {
         className={cn('size-1.5 rounded-full', connected ? 'bg-emerald-500 pulse-dot' : 'bg-zinc-600')}
         aria-hidden="true"
       />
-      <span className={connected ? 'text-emerald-400' : 'text-zinc-500'}>
+      <span className={cn('sr-only sm:not-sr-only', connected ? 'text-emerald-400' : 'text-zinc-500')}>
         {connected ? 'connected' : 'offline'}
       </span>
     </div>
@@ -339,11 +341,11 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   return (
-    <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0 space-y-1">
+    <div className="mb-3 flex flex-col gap-2 sm:mb-5 sm:gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0 space-y-0.5 sm:space-y-1">
         {/* Compact text-lg heading — Inter, not display font. */}
-        <h2 className="text-lg font-semibold tracking-tight break-words text-zinc-100">{title}</h2>
-        {description && <p className="text-sm text-zinc-500 break-words">{description}</p>}
+        <h2 className="text-base font-semibold tracking-tight sm:text-lg break-words text-zinc-100">{title}</h2>
+        {description && <p className="text-xs text-zinc-500 break-words sm:text-sm">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

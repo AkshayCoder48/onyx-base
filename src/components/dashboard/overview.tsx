@@ -15,6 +15,7 @@ import {
   Boxes,
 } from 'lucide-react'
 import { useApi, type StatsView, type LogView, type AnalyticsView, type CollectionView } from '@/lib/api'
+import { normalizeHealth } from '@/lib/health'
 import { useOnyxBase } from '@/lib/store'
 import { PageHeader, ViewAllLink } from './shell'
 import { StatusDot, PanelHeader, EmptyState, formatBytes, timeAgo, type StatusLevel } from './shared'
@@ -26,25 +27,6 @@ import { cn } from '@/lib/utils'
    collections quick list. All numbers come from the real API responses —
    nothing is fabricated.
    ═══════════════════════════════════════════════════════════════════════════ */
-
-interface HealthResponse {
-  ok: boolean
-  status: 'healthy' | 'degraded' | 'unhealthy'
-  components: {
-    api: StatusLevel
-    database: StatusLevel
-    telegram: StatusLevel
-    realtime: StatusLevel
-  }
-  details: {
-    api: string
-    database: string
-    telegram: string
-    realtime: string
-  }
-  timestamp: string
-  elapsedMs: number
-}
 
 type ActivityFilter = 'all' | 'get' | 'set' | 'create' | 'delete' | 'file'
 
@@ -105,7 +87,7 @@ export function Overview() {
   // Public component health (same cache key as Diagnostics so it's shared).
   const { data: health } = useQuery({
     queryKey: ['health'],
-    queryFn: () => api<HealthResponse>('/api/health'),
+    queryFn: async () => normalizeHealth(await api('/api/health')),
     refetchInterval: 30_000,
   })
 
@@ -166,7 +148,7 @@ export function Overview() {
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {/* ── Recent activity feed ── */}
-        <div className="panel lg:col-span-2">
+        <div className="panel min-w-0 lg:col-span-2">
           <PanelHeader
             title="Recent activity"
             meta={<span className="font-mono">{logs?.logs?.length ?? 0} events</span>}
@@ -219,7 +201,7 @@ export function Overview() {
         </div>
 
         {/* ── Database health ── */}
-        <div className="panel self-start">
+        <div className="panel min-w-0 self-start">
           <PanelHeader
             title="Database health"
             meta={
@@ -260,7 +242,7 @@ export function Overview() {
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {/* ── Top keys ── */}
-        <div className="panel self-start">
+        <div className="panel min-w-0 self-start">
           <PanelHeader
             title="Top keys"
             meta={<span className="font-mono">{analytics?.totalEvents ?? 0} events</span>}
@@ -295,7 +277,7 @@ export function Overview() {
         </div>
 
         {/* ── Collections quick list ── */}
-        <div className="panel lg:col-span-2 self-start">
+        <div className="panel min-w-0 self-start lg:col-span-2">
           <PanelHeader
             title="Tables"
             meta={<span className="font-mono">{collections.length}</span>}

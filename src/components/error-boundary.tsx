@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.props.fallback) return this.props.fallback(error, this.reset)
 
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-background">
+      <div className="min-h-[60dvh] flex items-center justify-center p-4 bg-background">
         <Card className="max-w-lg w-full p-6 bg-card/60 border-border/60">
           <div className="flex items-center gap-3 mb-4">
             <div className="size-10 rounded-full bg-red-500/10 flex items-center justify-center">
